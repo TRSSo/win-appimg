@@ -22,7 +22,8 @@ try {
 
     $bin = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'WinFsp/bin'
     $archive = Join-Path $target 'dwarfs.7z'
-    & 7z e $archive dwarfs.exe "-o$root" -y
+    # The upstream archive places dwarfs.exe below a versioned directory.
+    & 7z e $archive "-o$root" -y
     if ($LASTEXITCODE -ne 0) { throw "Could not extract DwarFS: $LASTEXITCODE" }
     Copy-Item -LiteralPath (Join-Path $root 'dwarfs.exe'), (Join-Path $target 'ovlfs.exe') -Destination $bin
     if (!(Test-Path -LiteralPath (Join-Path $bin 'memfs-x64.exe'))) { throw 'WinFsp MemFS was not installed' }
@@ -59,8 +60,12 @@ try {
         throw 'Memory mode wrote to the source fixture or created a persistent upper layer'
     }
     $mounted = $lines | Where-Object { $_ -like 'mount=*' }
-    if (!$mounted -or (Test-Path -LiteralPath $mounted.Substring(6))) {
-        throw 'Packaged Memory-mode overlay was not cleaned up'
+    if (!$mounted) { throw 'Packaged payload did not report its mount path' }
+    $mountPath = $mounted.Substring(6)
+    $deadline = (Get-Date).AddSeconds(10)
+    while (Test-Path -LiteralPath $mountPath) {
+        if ((Get-Date) -ge $deadline) { throw 'Packaged Memory-mode overlay was not cleaned up' }
+        Start-Sleep -Milliseconds 100
     }
 } finally {
     Remove-Item -LiteralPath $root -Force -Recurse -ErrorAction SilentlyContinue
