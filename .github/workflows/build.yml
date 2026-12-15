@@ -49,6 +49,11 @@ jobs:
           if-no-files-found: error
 
       - run: target/release/post_build
+      - name: Run packaged Memory-mode smoke test
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./tests/windows-memory.ps1
+
       - run: |
           Get-ChildItem -Path target/release/win-appimg-* | ForEach-Object {
             Move-Item -Path $_.FullName -Destination "$($_.BaseName)-windows-x64$($_.Extension)"
