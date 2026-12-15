@@ -23,6 +23,9 @@ use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 include_lang!();
 
+const MEMFS_MAX_FILE_NODES: u32 = 65_536;
+const MEMFS_MAX_FILE_BYTES: u32 = 256 * 1024 * 1024;
+
 /// 应用镜像启动器，负责准备运行环境并启动镜像中的程序
 pub struct Launcher<'a> {
   /// 自身可执行文件的路径
@@ -254,7 +257,15 @@ impl Launcher<'_> {
           target: path.clone(),
           program: Program {
             path: depend_path.memfs_path.to_string_lossy().to_string(),
-            args: vec!["-i".to_string(), "-m".to_string(), name.clone()],
+            args: vec![
+              "-i".to_string(),
+              "-n".to_string(),
+              MEMFS_MAX_FILE_NODES.to_string(),
+              "-s".to_string(),
+              MEMFS_MAX_FILE_BYTES.to_string(),
+              "-m".to_string(),
+              name.clone(),
+            ],
             workdir: workdir.clone(),
           },
         });

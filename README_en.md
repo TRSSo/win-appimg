@@ -341,6 +341,8 @@ Parsing rules: split on `.`, parse each segment as a `u16`, invalid segments are
 | `Temp` | `--write-temp` | Temporary directory | Discarded | Writes temporary files at runtime but nothing needs to persist |
 | `Memory` | `--write-memory` | MemFS RAM disk | Discarded | Frequent writes that should not touch the disk |
 
+`Memory` mode allows up to 65,536 MemFS entries (including directories and internal markers), with a 256 MiB limit per file. These limits do not cap total RAM usage, and the volume's reported capacity does not represent available RAM. Use `Temp` for large files or large write workloads, or `Save` to retain the data.
+
 > The writable layer is currently **experimental**, because the OverlayFS it depends on is an experimental version. Change the program's behavior instead of writing to its own directory.
 
 ---

@@ -341,6 +341,8 @@ cmd /c start "C:\Users\me\AppData\Local\Temp\Ab3xY9\start.cmd"
 | `Temp` | `--write-temp` | 临时目录 | 丢弃 | 运行时要写临时文件，但无需保留 |
 | `Memory` | `--write-memory` | MemFS 内存盘 | 丢弃 | 写入频繁，且不希望占用磁盘 |
 
+在 `Memory` 模式下，MemFS 最多容纳 65,536 个条目（目录和内部标记也计入），单个文件上限为 256 MiB。这不是总内存限额，卷属性显示的容量也不代表可用 RAM；大文件或大量写入建议用 `Temp`，需要保留则用 `Save`。
+
 > 可写层目前为**实验性**功能，因为依赖的 OverlayFS 是实验性版本。建议修改程序行为，不要写入程序目录。
 
 ---
