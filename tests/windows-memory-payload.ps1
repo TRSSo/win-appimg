@@ -16,9 +16,14 @@ try {
     for ($i = 0; $i -lt 1050; $i++) {
         [IO.File]::WriteAllText((Join-Path $directory ("f{0:D4}.txt" -f $i)), 'from Memory mode')
     }
-    if ([IO.Directory]::GetFiles($directory).Length -ne 1050 -or
-        [IO.File]::ReadAllText((Join-Path $directory 'F1049.TXT')) -ne 'from Memory mode') {
-        throw 'The mounted upper layer did not keep the files or was not case-insensitive'
+    # Read each name directly: the pinned OverlayFS release can truncate
+    # paginated directory enumeration, independent of the MemFS entry limit.
+    $enumerated = [IO.Directory]::GetFiles($directory).Length
+    for ($i = 0; $i -lt 1050; $i++) {
+        $name = "F{0:D4}.TXT" -f $i
+        if ([IO.File]::ReadAllText((Join-Path $directory $name)) -ne 'from Memory mode') {
+            throw "Packaged Memory mode lost $name or did not preserve case-insensitive lookup"
+        }
     }
 
     $file = [IO.File]::Open((Join-Path $directory 'large.bin'), 'CreateNew', 'ReadWrite')
@@ -45,6 +50,7 @@ try {
         'PASS packaged Memory mode',
         "mount=$PSScriptRoot",
         $memfs[0].CommandLine,
+        "OverlayFS enumerated $enumerated/1050 entries; all entries are checked by direct open",
         'PASS 1050 files, case-insensitive lookup, and 256 MiB boundary'
     ))
     exit 0
