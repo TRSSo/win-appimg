@@ -254,7 +254,7 @@ impl Launcher<'_> {
           target: path.clone(),
           program: Program {
             path: depend_path.memfs_path.to_string_lossy().to_string(),
-            args: vec!["-m".to_string(), name.clone()],
+            args: vec!["-i".to_string(), "-m".to_string(), name.clone()],
             workdir: workdir.clone(),
           },
         });
