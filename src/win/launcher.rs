@@ -216,9 +216,10 @@ impl Launcher<'_> {
           self.path.to_string_lossy().to_string(),
           dwarfs_path_name.clone(),
           "-o".to_string(),
-          format!("offset={}", self.payload.image.offset),
-          "-o".to_string(),
-          format!("imagesize={}", self.payload.image.length),
+          format!(
+            "case_insensitive,uid=-1,gid=-1,offset={},imagesize={}",
+            self.payload.image.offset, self.payload.image.length
+          ),
         ],
         workdir: workdir.clone(),
       },
