@@ -18,7 +18,8 @@ try {
     # Use an isolated library build instead of release/LTO artifacts from the Cargo cache.
     # Only the helper uses these artifacts; the packages still use the release binaries.
     $helperTarget = Join-Path $work 'rust'
-    & cargo build --locked --lib --no-default-features --target-dir $helperTarget
+    # Resource build dependencies are intentionally unused in this library-only build.
+    & cargo --config 'build.warnings="warn"' build --locked --lib --no-default-features --target-dir $helperTarget
     if ($LASTEXITCODE -ne 0) { throw "Could not build the library for the extractor: $LASTEXITCODE" }
     $build = Join-Path $helperTarget 'debug'
     $library = Join-Path $build 'libwin_appimg.rlib'
