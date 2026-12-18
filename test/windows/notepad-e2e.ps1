@@ -159,6 +159,39 @@ try {
             Copy-Item -LiteralPath $bundledDwarfs -Destination $dwarfsPath -Force
             $restoreDwarfs = $false
         }
+        if ($phase -eq 'write-temp-repeat') {
+            $bin = Split-Path -Parent $dwarfsPath
+            $sdk = Split-Path -Parent $bin
+            $source = Join-Path $sdk 'samples\passthrough\passthrough.c'
+            if (!(Test-Path -LiteralPath $source) -or !(Test-Path -LiteralPath (Join-Path $sdk 'lib\winfsp-x64.lib'))) {
+                $msi = @(Get-ChildItem -LiteralPath $install -Filter '*.msi' -File -Recurse)
+                if ($msi.Count -ne 1) { throw "Expected one bundled WinFsp installer, found $($msi.Count)." }
+                $stage = Join-Path $work 'winfsp-sdk'
+                $extractMsi = Start-Process msiexec.exe -ArgumentList ('/a "{0}" /qn TARGETDIR="{1}"' -f $msi[0].FullName, $stage) -Wait -PassThru
+                if ($extractMsi.ExitCode -ne 0) { throw "WinFsp administrative extraction failed: $($extractMsi.ExitCode)" }
+                $samples = @(Get-ChildItem -LiteralPath $stage -Filter passthrough.c -File -Recurse |
+                    Where-Object { $_.Directory.Name -eq 'passthrough' })
+                if ($samples.Count -ne 1) { throw 'WinFsp SDK did not supply a unique passthrough source.' }
+                $source = $samples[0].FullName
+                $sdk = $samples[0].Directory.Parent.Parent.FullName
+            }
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+            $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if (!$vs) { throw 'MSVC is required for the bundled WinFsp passthrough control.' }
+            $vc = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+            $sample = Join-Path $packages 'passthrough.exe'
+            $buildCmd = Join-Path $work 'build-passthrough.cmd'
+            @(
+                '@echo off',
+                ('call "{0}" >nul || exit /b 1' -f $vc),
+                ('cl.exe /nologo /O2 /W3 /DUNICODE /D_UNICODE /I"{0}" /Fo"{1}" "{2}" /link /LIBPATH:"{3}" winfsp-x64.lib advapi32.lib /OUT:"{4}"' -f
+                    (Join-Path $sdk 'inc'), (Join-Path $work 'passthrough.obj'), $source, (Join-Path $sdk 'lib'), $sample)
+            ) | Set-Content -LiteralPath $buildCmd -Encoding ascii
+            & cmd.exe /d /c $buildCmd
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $sample -PathType Leaf)) { throw 'Build of the bundled WinFsp passthrough sample failed.' }
+            Copy-Item -LiteralPath (Join-Path $bin 'winfsp-x64.dll') -Destination $packages
+            $info.Environment['WIN_APPIMG_TEST_PASSTHROUGH_BIN'] = $sample
+        }
         $info.ArgumentList.Add('-Phase')
         $info.ArgumentList.Add($phase)
         if ($phase -eq 'outdated') {

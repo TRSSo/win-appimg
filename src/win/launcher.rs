@@ -294,6 +294,7 @@ impl Launcher<'_> {
         (name, path)
       };
 
+    let mut program_path = depend_path.ovlfs_path.to_string_lossy().into_owned();
     let mut args = vec![
       "-l".to_string(),
       dwarfs_path_name,
@@ -302,6 +303,15 @@ impl Launcher<'_> {
       "-m".to_string(),
       ovlfs_path_name,
     ];
+    if let Some(sample) = std::env::var_os("WIN_APPIMG_TEST_PASSTHROUGH") {
+      program_path = sample.to_string_lossy().into_owned();
+      args = vec![
+        "-p".to_string(),
+        dwarfs_path.to_string_lossy().into_owned(),
+        "-m".to_string(),
+        ovlfs_path.to_string_lossy().into_owned(),
+      ];
+    }
     // 诊断分支：仅记录 WinFsp Create 请求与响应（1 << CreateKind）。
     if let Some(log) = std::env::var_os("WIN_APPIMG_TEST_OVERLAY_TRACE") {
       args.extend([
@@ -315,7 +325,7 @@ impl Launcher<'_> {
       name: "OverlayFS".to_string(),
       target: ovlfs_path.clone(),
       program: Program {
-        path: depend_path.ovlfs_path.to_string_lossy().to_string(),
+        path: program_path,
         args,
         workdir: workdir.clone(),
       },

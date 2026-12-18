@@ -125,17 +125,19 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
                 throw 'Direct NTFS control did not run the document from a plain temporary directory.'
             }
         } else {
-            $overlay = $children | Where-Object Name -eq 'ovlfs.exe' | Select-Object -First 1
+            $helper = if ($env:WIN_APPIMG_TEST_PASSTHROUGH) { 'passthrough.exe' } else { 'ovlfs.exe' }
+            $overlay = $children | Where-Object Name -eq $helper | Select-Object -First 1
             $memfs = $children | Where-Object Name -eq 'memfs-x64.exe' | Select-Object -First 1
             $expectedDwarfs = !$env:WIN_APPIMG_TEST_NTFS_LOWER
             $hasDwarfs = 'dwarfs.exe' -in $children.Name
             if (!$overlay -or $hasDwarfs -ne $expectedDwarfs -or [bool]$memfs -ne ($Mode -eq 'write-memory')) {
                 throw 'Expected DwarFS/OverlayFS/MemFS process topology not found; extraction does not count.'
             }
-            if ($overlay.CommandLine -notmatch '(?:^|\s)-m\s+([A-Za-z0-9_-]+)(?:\s|$)') {
+            if ($overlay.CommandLine -notmatch '(?:^|\s)-m\s+(?:"([^"]+)"|(\S+))') {
                 throw 'Could not identify OverlayFS mount point from its command line.'
             }
-            $mountName = $Matches[1]
+            $mountArg = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+            $mountName = Split-Path -Leaf $mountArg
             $roots = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Force | ForEach-Object {
                 $mount = Join-Path $_.FullName $mountName
                 if ([IO.File]::Exists((Join-Path $mount 'probe.txt'))) { $mount }
@@ -242,13 +244,13 @@ if ($Phase -eq 'write-temp-repeat') {
             foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
                 [Environment]::SetEnvironmentVariable($key, $trialScratch)
             }
-            $arm = if ($trial % 2 -eq 0) { 'pre-exec-wait' } else { 'pre-exec-observe' }
+            $arm = if ($trial % 2 -eq 0) { 'winfsp-passthrough' } else { 'overlay-directory' }
             $env:WIN_APPIMG_TEST_NTFS_LOWER = '1'
             $env:WIN_APPIMG_TEST_PRE_EXEC_PROBE = '1'
-            if ($arm -eq 'pre-exec-wait') {
-                $env:WIN_APPIMG_TEST_PRE_EXEC_WAIT = '1'
+            if ($arm -eq 'winfsp-passthrough') {
+                $env:WIN_APPIMG_TEST_PASSTHROUGH = $env:WIN_APPIMG_TEST_PASSTHROUGH_BIN
             } else {
-                Remove-Item Env:WIN_APPIMG_TEST_PRE_EXEC_WAIT -ErrorAction SilentlyContinue
+                Remove-Item Env:WIN_APPIMG_TEST_PASSTHROUGH -ErrorAction SilentlyContinue
             }
             $env:WIN_APPIMG_TEST_PAIR_ORDER = if ([math]::Floor(($trial - 1) / 2) % 2 -eq 0) { 'explicit' } else { 'implicit' }
             Write-Host "Trial ${trial}: ARM $arm"
