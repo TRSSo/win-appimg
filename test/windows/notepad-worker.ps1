@@ -94,6 +94,19 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
                 !$appInfo.CommandLine.Contains($document, [StringComparison]::OrdinalIgnoreCase)) {
                 throw 'Compatibility mode did not run the document from a plain temporary directory.'
             }
+        } elseif ($env:WIN_APPIMG_TEST_DIRECT_NTFS) {
+            if ($declinedInstall -or $acceptedCompat -or
+                ($children.Name | Where-Object { $_ -in 'dwarfs.exe', 'ovlfs.exe', 'memfs-x64.exe' })) {
+                throw 'Direct NTFS control unexpectedly used a mount helper or compatibility dialog.'
+            }
+            $mount = Split-Path -Parent $appInfo.ExecutablePath
+            $sessionDir = Split-Path -Parent $mount
+            $document = Join-Path $mount 'probe.txt'
+            if ((Split-Path -Parent $sessionDir) -ine $env:TEMP -or
+                ([IO.File]::GetAttributes($mount) -band [IO.FileAttributes]::ReparsePoint) -or
+                !$appInfo.CommandLine.Contains($document, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Direct NTFS control did not run the document from a plain temporary directory.'
+            }
         } else {
             $overlay = $children | Where-Object Name -eq 'ovlfs.exe' | Select-Object -First 1
             $memfs = $children | Where-Object Name -eq 'memfs-x64.exe' | Select-Object -First 1
@@ -176,11 +189,12 @@ if ($Phase -eq 'write-temp-repeat') {
             foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
                 [Environment]::SetEnvironmentVariable($key, $trialScratch)
             }
-            $arm = if ($trial % 2 -eq 0) { 'ntfs-lower' } else { 'dwarfs-lower' }
-            if ($arm -eq 'ntfs-lower') {
-                $env:WIN_APPIMG_TEST_NTFS_LOWER = '1'
+            $arm = if ($trial % 2 -eq 0) { 'direct-ntfs' } else { 'ntfs-overlay' }
+            $env:WIN_APPIMG_TEST_NTFS_LOWER = '1'
+            if ($arm -eq 'direct-ntfs') {
+                $env:WIN_APPIMG_TEST_DIRECT_NTFS = '1'
             } else {
-                Remove-Item Env:WIN_APPIMG_TEST_NTFS_LOWER -ErrorAction SilentlyContinue
+                Remove-Item Env:WIN_APPIMG_TEST_DIRECT_NTFS -ErrorAction SilentlyContinue
             }
             $env:WIN_APPIMG_TEST_PAIR_ORDER = if ([math]::Floor(($trial - 1) / 2) % 2 -eq 0) { 'explicit' } else { 'implicit' }
             Write-Host "Trial ${trial}: ARM $arm"

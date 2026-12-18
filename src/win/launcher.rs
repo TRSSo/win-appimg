@@ -210,6 +210,12 @@ impl Launcher<'_> {
     if std::env::var_os("WIN_APPIMG_TEST_NTFS_LOWER").is_some() {
       // 同一镜像和 OverlayFS 上层，仅以本地解包目录替代 DwarFS 挂载。
       self.payload.image.extract(self.path, self.file, &dwarfs_path)?;
+      // 诊断对照：以同一启动器和同一临时镜像内容直接在 NTFS 上运行。
+      if self.payload.exe_writable == WritableType::Temp
+        && std::env::var_os("WIN_APPIMG_TEST_DIRECT_NTFS").is_some()
+      {
+        return Ok(dwarfs_path);
+      }
     } else {
       self.depend.push(Depend {
         name: "DwarFS".to_string(),
