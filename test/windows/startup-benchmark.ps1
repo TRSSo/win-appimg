@@ -1,6 +1,8 @@
 # Called by notepad-worker.ps1 after it verifies the standard account and loads NotepadProbe.
 $ErrorActionPreference = 'Stop'
-$arms = @('direct', 'read-only', 'write', 'write-temp', 'write-memory')
+$mountedModes = @('read-only', 'write', 'write-temp', 'write-memory')
+$arms = @('direct')
+foreach ($mode in $mountedModes) { $arms += @($mode, "$mode-10ms") }
 $repetitions = 7
 $settingsRoot = Join-Path $PSScriptRoot 'benchmark-settings'
 $directFixture = Join-Path $PSScriptRoot 'benchmark-direct'
@@ -21,6 +23,7 @@ function Get-ProcessOffset([int] $ProcessId, [datetime] $LaunchUtc) {
 
 function Measure-Startup([string] $Mode) {
     $direct = $Mode -eq 'direct'
+    $launchMode = $Mode -replace '-10ms$', ''
     if ($direct) {
         $root = Join-Path $PSScriptRoot 'benchmark-direct'
         $program = Join-Path $root 'notepad++.exe'
@@ -71,8 +74,8 @@ function Measure-Startup([string] $Mode) {
             $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id)")
             $editor = $children | Where-Object { $_.ProcessId -eq $pidSeen -and $_.Name -eq 'notepad++.exe' }
             if (!$editor -or 'dwarfs.exe' -notin $children.Name -or
-                ('ovlfs.exe' -in $children.Name) -ne ($Mode -ne 'read-only') -or
-                ('memfs-x64.exe' -in $children.Name) -ne ($Mode -eq 'write-memory')) {
+                ('ovlfs.exe' -in $children.Name) -ne ($launchMode -ne 'read-only') -or
+                ('memfs-x64.exe' -in $children.Name) -ne ($launchMode -eq 'write-memory')) {
                 throw "Unexpected process topology for $Mode."
             }
             $root = Split-Path -Parent $editor.ExecutablePath
@@ -89,8 +92,8 @@ function Measure-Startup([string] $Mode) {
         $marks = [ordered]@{}
         if (!$direct) {
             $helperNames = @('dwarfs.exe')
-            if ($Mode -eq 'write-memory') { $helperNames += 'memfs-x64.exe' }
-            if ($Mode -ne 'read-only') { $helperNames += 'ovlfs.exe' }
+            if ($launchMode -eq 'write-memory') { $helperNames += 'memfs-x64.exe' }
+            if ($launchMode -ne 'read-only') { $helperNames += 'ovlfs.exe' }
             foreach ($file in $helperNames) {
                 $helper = @($children | Where-Object Name -eq $file)
                 if ($helper.Count -ne 1) { throw "Expected one $file process for $Mode." }
@@ -166,6 +169,26 @@ foreach ($mode in $arms) {
     $ordered = @($samples | Where-Object mode -eq $mode | ForEach-Object { [double]::Parse($_.startup_ms, [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object)
     $mid = [int][Math]::Floor($ordered.Count / 2)
     $result.Add("| $mode | $($ordered.Count) | $(Format-Ms $ordered[$mid]) ms | $(Format-Ms $ordered[0])–$(Format-Ms $ordered[-1]) ms |")
+}
+$result.Add('')
+$result.Add('### Matched polling intervals (median milliseconds saved)')
+$result.Add('')
+$result.Add('Both launchers package the same DwarFS image and dependency bundle. Only the dependency polling interval and loop count differ; the nominal wait limit stays at 100 s. Positive values favor 10 ms. Each delta pairs the two arms in the same round.')
+$result.Add('')
+$result.Add('| Mode | Samples | Median saved | Min–max saved |')
+$result.Add('| --- | ---: | ---: | ---: |')
+foreach ($mode in $mountedModes) {
+    $deltas = @(for ($i = 1; $i -le $repetitions; $i++) {
+        $sameRound = $samples | Where-Object round -eq $i
+        $slow = @($sameRound | Where-Object mode -eq $mode)
+        $fast = @($sameRound | Where-Object mode -eq "$mode-10ms")
+        if ($slow.Count -ne 1 -or $fast.Count -ne 1) { throw "Missing pair for $mode in round $i." }
+        [double]::Parse($slow[0].startup_ms, [Globalization.CultureInfo]::InvariantCulture) -
+            [double]::Parse($fast[0].startup_ms, [Globalization.CultureInfo]::InvariantCulture)
+    }) | Sort-Object
+    $mid = [int][Math]::Floor($deltas.Count / 2)
+    $result.Add("| $mode | $($deltas.Count) | $(Format-Ms $deltas[$mid]) | $(Format-Ms $deltas[0]) to $(Format-Ms $deltas[-1]) |")
+    Write-Host "Polling comparison ${mode}: $(Format-Ms $deltas[$mid]) ms median saved (range $(Format-Ms $deltas[0]) to $(Format-Ms $deltas[-1]))"
 }
 $result.Add('')
 $result.Add('### Startup phases (median ms)')

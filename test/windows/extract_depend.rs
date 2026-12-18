@@ -7,6 +7,17 @@ use win_appimg::{dwarfs, win::depend::check_depend};
 fn main() -> io::Result<()> {
   let mut args = env::args_os().skip(1);
   let (first, second, extra) = (args.next(), args.next(), args.next());
+  if first.as_deref() == Some(std::ffi::OsStr::new("--pack-fixture"))
+    && let (Some(source), Some(output), None) = (&second, &extra, args.next())
+  {
+    win_appimg::dwarfs_enc::Packer::from(
+      PathBuf::from(source).as_path(),
+      &fs::File::create(output)?,
+      win_appimg::dwarfs_enc::CompressParam::Zstd(22),
+    )?
+    .finish()?;
+    return Ok(());
+  }
   if first.as_deref() == Some(std::ffi::OsStr::new("--runtime-path"))
     && second.is_none()
   {

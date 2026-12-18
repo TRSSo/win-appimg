@@ -56,15 +56,23 @@ jobs:
           path: target/release/launcher.exe
           if-no-files-found: error
 
-      - run: target/release/post_build
+      - name: Build single-file release tools
+        env:
+          STARTUP_BENCHMARK: ${{ inputs.startup_benchmark || startsWith(github.head_ref, 'perf/windows-startup-') }}
+        run: |
+          if ($env:STARTUP_BENCHMARK -eq 'true') {
+            $raw = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/poll-raw"
+            Copy-Item -LiteralPath target/release/cli.exe, target/release/depend.exe, target/release/post_build.exe -Destination $raw.FullName
+          }
+          & target/release/post_build.exe
 
       - name: Test mounted and compatibility-mode packages as a standard user
-        timeout-minutes: 9
+        timeout-minutes: 12
         env:
           STARTUP_BENCHMARK: ${{ inputs.startup_benchmark || startsWith(github.head_ref, 'perf/windows-startup-') }}
         run: |
           $bench = $env:STARTUP_BENCHMARK -eq 'true'
-          ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -StartupBenchmark:$bench
+          ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -StartupBenchmark:$bench -BenchmarkRawTools "$env:RUNNER_TEMP/poll-raw"
       - run: |
           Get-ChildItem -Path target/release/win-appimg-* | ForEach-Object {
             Move-Item -Path $_.FullName -Destination "$($_.BaseName)-windows-x64$($_.Extension)"
