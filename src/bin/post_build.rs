@@ -23,19 +23,19 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 /// WinFsp 安装包下载地址
 const WINFSP_URL: &str =
-  "https://github.com/winfsp/winfsp/releases/download/v2.2B4/winfsp-2.2.26215.msi";
+  "https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi";
 /// WinFsp 安装包 SHA256
-const WINFSP_HASH: &str = "2ecb5c89405488a95bbd8a01875e02c48534fd37bbdfd84488f7590464d65944";
+const WINFSP_HASH: &str = "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19";
 /// DwarFS 发布包下载地址
 const DWARFS_URL: &str =
-  "https://github.com/mhx/dwarfs/releases/download/v0.15.7/dwarfs-0.15.7-Windows-AMD64.7z";
+  "https://github.com/mhx/dwarfs/releases/download/v0.15.10/dwarfs-0.15.10-Windows-AMD64.7z";
 /// DwarFS 发布包 SHA256
-const DWARFS_HASH: &str = "42a22273df41026bf6eb6fd6001797213388430cae5a4b1b08dfaebacf5b1d61";
+const DWARFS_HASH: &str = "4e6ce735114009a09e759ff440ea615a14f714e4cad02de49862fd01e7d478e5";
 /// OverlayFS 程序下载地址
 const OVLFS_URL: &str =
-  "https://github.com/TRSSo/WinFsp-OverlayFS/releases/download/v0.0.1/ovlfs-v0.0.1.exe";
+  "https://github.com/TRSSo/WinFsp-OverlayFS/releases/download/v0.0.2/ovlfs-v0.0.2.exe";
 /// OverlayFS 程序 SHA256
-const OVLFS_HASH: &str = "f28564414566b46a7e1deedbcdb099a33c9131ec2d3972a14cbf8b7ce1a916cb";
+const OVLFS_HASH: &str = "0f0e71c60625da04cc40e1ee6e497e478f69d094df9afa5ee16677874d3c9e75";
 
 /// 安装 / 卸载脚本公共头部，切换到脚本所在目录并使用 UTF-8 代码页
 const CMD_HEAD: &str = r#"@echo off

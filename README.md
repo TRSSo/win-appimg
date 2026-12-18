@@ -90,7 +90,7 @@ WinAppImg：   exe ──挂载──> %TEMP%\虚拟盘（按需读取，高度�
 
 | 项目 | 说明 |
 | :--- | :--- |
-| 语言 | Rust，Edition 2024（需 Rust 1.85+） |
+| 语言 | Rust，Edition 2024（需 Rust 1.88+） |
 | 构建系统 | Cargo，含 `build.rs` 构建脚本 |
 
 ### 核心依赖
@@ -111,6 +111,8 @@ WinAppImg：   exe ──挂载──> %TEMP%\虚拟盘（按需读取，高度�
 | [DwarFS](https://github.com/mhx/dwarfs) | ≥ 0.15.7 | 负责挂载镜像 |
 | [OverlayFS](https://github.com/TRSSo/WinFsp-OverlayFS) | ≥ 0.0.1 | 仅使用可写层时需要 |
 
+当前构建附带 WinFsp v2.2（2.2.26323）、DwarFS v0.15.10 和 OverlayFS v0.0.2。表中的最低要求与附带版本不同。
+
 > 安装后约占用 10 MiB 磁盘空间。上述版本要求会在每次启动时自动校验，不满足时提示升级。无法安装时会退化为解压到临时目录后启动。
 
 ---
@@ -121,7 +123,7 @@ WinAppImg：   exe ──挂载──> %TEMP%\虚拟盘（按需读取，高度�
 
 - **Windows** 支持全部特性
 - **非 Windows** 无法构建特性 launcher、depend
-- **Rust 1.85 或更高版本**（Edition 2024）
+- **Rust 1.88 或更高版本**（Edition 2024）
 - **curl** 下载运行时依赖
 - **7z** 解压运行时依赖
 
@@ -343,7 +345,7 @@ cmd /c start "C:\Users\me\AppData\Local\Temp\Ab3xY9\start.cmd"
 
 在 `Memory` 模式下，MemFS 最多容纳 65,536 个条目（目录和内部标记也计入），单个文件上限为 256 MiB。这不是总内存限额，卷属性显示的容量也不代表可用 RAM；大文件或大量写入建议用 `Temp`，需要保留则用 `Save`。
 
-> 可写层目前为**实验性**功能，因为依赖的 OverlayFS 是实验性版本。建议修改程序行为，不要写入程序目录。
+> WinAppImg 的可写层集成仍为**实验性**功能。应用支持自定义数据目录时，建议优先使用应用自己的设置。
 
 ---
 

@@ -90,7 +90,7 @@ Application files always stay compressed inside the exe. The DwarFS file system 
 
 | Item | Notes |
 | :--- | :--- |
-| Language | Rust, Edition 2024 (requires Rust 1.85+) |
+| Language | Rust, Edition 2024 (requires Rust 1.88+) |
 | Build system | Cargo, with a `build.rs` build script |
 
 ### Core Dependencies
@@ -111,6 +111,8 @@ Application files always stay compressed inside the exe. The DwarFS file system 
 | [DwarFS](https://github.com/mhx/dwarfs) | ≥ 0.15.7 | Mounts the image |
 | [OverlayFS](https://github.com/TRSSo/WinFsp-OverlayFS) | ≥ 0.0.1 | Only needed when using a writable layer |
 
+Current builds bundle WinFsp v2.2 (2.2.26323), DwarFS v0.15.10, and OverlayFS v0.0.2. The table lists minimum requirements, not bundled versions.
+
 > After installation these take up about 10 MiB of disk space. The version requirements above are verified on every launch and an upgrade prompt is shown if they are not met. If installation is impossible, the launcher falls back to extracting to a temporary directory.
 
 ---
@@ -121,7 +123,7 @@ Application files always stay compressed inside the exe. The DwarFS file system 
 
 - **Windows** supports all features
 - **Non-Windows** cannot build the `launcher` and `depend` features
-- **Rust 1.85 or newer** (Edition 2024)
+- **Rust 1.88 or newer** (Edition 2024)
 - **curl** to download the runtime dependencies
 - **7z** to extract the runtime dependencies
 
@@ -343,7 +345,7 @@ Parsing rules: split on `.`, parse each segment as a `u16`, invalid segments are
 
 `Memory` mode allows up to 65,536 MemFS entries (including directories and internal markers), with a 256 MiB limit per file. These limits do not cap total RAM usage, and the volume's reported capacity does not represent available RAM. Use `Temp` for large files or large write workloads, or `Save` to retain the data.
 
-> The writable layer is currently **experimental**, because the OverlayFS it depends on is an experimental version. Change the program's behavior instead of writing to its own directory.
+> WinAppImg’s writable-layer integration is still **experimental**. If the app lets you configure its data directory, prefer that setting.
 
 ---
 
