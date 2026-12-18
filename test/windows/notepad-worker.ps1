@@ -28,7 +28,11 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
             if ($launcher.HasExited) { throw "Launcher exited during startup: $($launcher.ExitCode)" }
             $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id)")
             $appInfo = $children | Where-Object Name -eq 'notepad++.exe' | Select-Object -First 1
-            if ($appInfo -and !$app) { $app = Get-Process -Id $appInfo.ProcessId }
+            if ($appInfo -and !$app) {
+                $app = [Diagnostics.Process]::GetProcessById($appInfo.ProcessId)
+                # Hold the process object open so the exit code survives File > Exit.
+                $null = $app.Handle
+            }
             if ($app) {
                 $app.Refresh()
                 if ($app.HasExited) { throw 'Notepad++ exited during startup.' }
@@ -82,7 +86,8 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
         }
         [NotepadProbe]::PostCommand($main, 41011) # File > Exit
         if (!$app.WaitForExit(15000)) { throw 'Notepad++ did not exit within 15 seconds.' }
-        if ($app.ExitCode -ne 0) { throw "Notepad++ exited with code $($app.ExitCode)." }
+        $appExitCode = $app.get_ExitCode()
+        if ($appExitCode -ne 0) { throw "Notepad++ exited with code $appExitCode." }
         if (!$launcher.WaitForExit(15000)) { throw 'WinAppImg did not exit within 15 seconds.' }
         if ($launcher.ExitCode -ne 0) { throw "WinAppImg exited with code $($launcher.ExitCode)." }
         if ((Test-Path -LiteralPath $sessionDir) -or (Test-Path -LiteralPath $mount)) {
