@@ -10,6 +10,15 @@ foreach ($mode in $arms) {
     Copy-Item -LiteralPath (Join-Path $directFixture 'langs.model.xml') -Destination (Join-Path $settings 'langs.xml')
 }
 
+function Get-ProcessOffset([int] $ProcessId, [datetime] $LaunchUtc) {
+    $proc = [Diagnostics.Process]::GetProcessById($ProcessId)
+    try {
+        return ($proc.StartTime.ToUniversalTime() - $LaunchUtc).TotalMilliseconds
+    } finally {
+        $proc.Dispose()
+    }
+}
+
 function Measure-Startup([string] $Mode) {
     $direct = $Mode -eq 'direct'
     if ($direct) {
@@ -31,6 +40,7 @@ function Measure-Startup([string] $Mode) {
     }
 
     $app = $null
+    $launchUtc = [DateTime]::UtcNow
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $launcher = [Diagnostics.Process]::Start($info)
     try {
@@ -41,12 +51,16 @@ function Measure-Startup([string] $Mode) {
             Start-Sleep -Milliseconds 10
         } while ($clock.ElapsedMilliseconds -lt 20000)
         $clock.Stop()
+        $readyUtc = [DateTime]::UtcNow
         if ($window -eq [IntPtr]::Zero) {
             $seen = @(Get-CimInstance Win32_Process -Filter "ProcessId = $($launcher.Id) OR ParentProcessId = $($launcher.Id)" |
                 ForEach-Object { "$($_.Name) [$([NotepadProbe]::WindowTitles($_.ProcessId))] $($_.CommandLine)" })
             throw "$Mode did not load the document within 20 seconds. Processes and visible windows: $($seen -join '; ')"
         }
         $readyMs = $clock.Elapsed.TotalMilliseconds
+        if ([Math]::Abs(($readyUtc - $launchUtc).TotalMilliseconds - $readyMs) -gt 20) {
+            throw 'Wall clock moved during the startup sample; process boundaries are not comparable.'
+        }
 
         # Validate the window/process and mount topology after stopping the timer.
         $pidSeen = [NotepadProbe]::WindowPid($window)
@@ -71,6 +85,35 @@ function Measure-Startup([string] $Mode) {
             $app = [Diagnostics.Process]::GetProcessById($pidSeen)
         }
         $null = $app.Handle
+        $appOffset = ($app.StartTime.ToUniversalTime() - $launchUtc).TotalMilliseconds
+        $marks = [ordered]@{}
+        if (!$direct) {
+            $helperNames = @('dwarfs.exe')
+            if ($Mode -eq 'write-memory') { $helperNames += 'memfs-x64.exe' }
+            if ($Mode -ne 'read-only') { $helperNames += 'ovlfs.exe' }
+            foreach ($file in $helperNames) {
+                $helper = @($children | Where-Object Name -eq $file)
+                if ($helper.Count -ne 1) { throw "Expected one $file process for $Mode." }
+                $marks[$file] = Get-ProcessOffset $helper[0].ProcessId $launchUtc
+            }
+        }
+        $marks['app'] = $appOffset
+        $prior = 0.0
+        foreach ($offset in $marks.Values) {
+            if ($offset -lt $prior -or $offset -gt $readyMs) {
+                throw "Out-of-order process creation time for ${Mode}: $($marks.Values -join ', '); ready at $readyMs ms."
+            }
+            $prior = $offset
+        }
+        $nextAfterDwarfs = if ($marks.Contains('memfs-x64.exe')) { $marks['memfs-x64.exe'] } elseif ($marks.Contains('ovlfs.exe')) { $marks['ovlfs.exe'] } else { $appOffset }
+        $sample = [ordered]@{
+            startup_ms = $readyMs
+            to_first_process_ms = $marks.Values | Select-Object -First 1
+            dwarfs_to_next_ms = if (!$direct) { $nextAfterDwarfs - $marks['dwarfs.exe'] } else { $null }
+            memfs_to_overlay_ms = if ($marks.Contains('memfs-x64.exe')) { $marks['ovlfs.exe'] - $marks['memfs-x64.exe'] } else { $null }
+            overlay_to_app_ms = if ($marks.Contains('ovlfs.exe')) { $appOffset - $marks['ovlfs.exe'] } else { $null }
+            app_to_document_ms = $readyMs - $appOffset
+        }
         [NotepadProbe]::PostCommand($window, 41011)
         if (!$app.WaitForExit(15000) -or $app.get_ExitCode() -ne 0) { throw "$Mode editor did not exit cleanly." }
         if (!$direct) {
@@ -81,7 +124,7 @@ function Measure-Startup([string] $Mode) {
                 if (Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue) { throw "$Mode left a child process behind." }
             }
         }
-        return $readyMs
+        return $sample
     } finally {
         if (!$launcher.HasExited) {
             $launcher.Kill($true)
@@ -103,9 +146,13 @@ $samples = [Collections.Generic.List[object]]::new()
 for ($round = 0; $round -lt $repetitions; $round++) {
     for ($i = 0; $i -lt $arms.Count; $i++) {
         $mode = $arms[($i + $round) % $arms.Count]
-        $ms = Measure-Startup $mode
-        $samples.Add([pscustomobject]@{ round = $round + 1; mode = $mode; startup_ms = (Format-Ms $ms) })
-        Write-Host "Startup $($round + 1)/${repetitions}: $mode $(Format-Ms $ms) ms"
+        $measurement = Measure-Startup $mode
+        $row = [ordered]@{ round = $round + 1; mode = $mode }
+        foreach ($key in $measurement.Keys) {
+            $row[$key] = if ($null -ne $measurement[$key]) { Format-Ms $measurement[$key] } else { '' }
+        }
+        $samples.Add([pscustomobject]$row)
+        Write-Host "Startup $($round + 1)/${repetitions}: $mode $($row.startup_ms) ms; first=$($row.to_first_process_ms), dwarfs=$($row.dwarfs_to_next_ms), memfs=$($row.memfs_to_overlay_ms), overlay=$($row.overlay_to_app_ms), app=$($row.app_to_document_ms)"
     }
 }
 $result = [Collections.Generic.List[string]]::new()
@@ -119,6 +166,25 @@ foreach ($mode in $arms) {
     $ordered = @($samples | Where-Object mode -eq $mode | ForEach-Object { [double]::Parse($_.startup_ms, [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object)
     $mid = [int][Math]::Floor($ordered.Count / 2)
     $result.Add("| $mode | $($ordered.Count) | $(Format-Ms $ordered[$mid]) ms | $(Format-Ms $ordered[0])–$(Format-Ms $ordered[-1]) ms |")
+}
+$result.Add('')
+$result.Add('### Startup phases (median ms)')
+$result.Add('')
+$result.Add('Process creation timestamps split the critical path. A helper phase includes process creation, readiness polling and handoff until the next process is created; it is not isolated mount-service CPU time. Independent medians need not add to the total median.')
+$result.Add('')
+$result.Add('| Mode | Launch to first process | DwarFS to next | MemFS to OverlayFS | OverlayFS to app | App to document |')
+$result.Add('| --- | ---: | ---: | ---: | ---: | ---: | ---: |')
+$phases = @('to_first_process_ms', 'dwarfs_to_next_ms', 'memfs_to_overlay_ms', 'overlay_to_app_ms', 'app_to_document_ms')
+foreach ($mode in $arms) {
+    $rows = $samples | Where-Object mode -eq $mode
+    $cells = foreach ($phase in $phases) {
+        $sorted = @($rows | ForEach-Object { $_.$phase } | Where-Object { $_ -ne '' } |
+            ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object)
+        if ($sorted.Count -eq 0) { '—' }
+        elseif ($sorted.Count -ne $repetitions) { throw "Missing $phase samples for $mode." }
+        else { Format-Ms $sorted[[int][Math]::Floor($sorted.Count / 2)] }
+    }
+    $result.Add("| $mode | $($cells -join ' | ') |")
 }
 $result.Add('')
 $result.Add('<details><summary>Raw samples (ms)</summary>')
