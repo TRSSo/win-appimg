@@ -1,0 +1,66 @@
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class NotepadProbe
+{
+    private delegate bool ChildProc(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr window, ChildProc callback, IntPtr data);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wparam,
+        IntPtr lparam, uint flags, uint timeout, out IntPtr result);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+
+    public static void PostCommand(IntPtr window, int command)
+    {
+        if (!PostMessage(window, 0x111, new IntPtr(command), IntPtr.Zero))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not queue Notepad++ menu command " + command);
+    }
+
+    private static bool TrySend(IntPtr window, uint message, int arg, uint timeout, out IntPtr result) =>
+        SendMessageTimeout(window, message, new IntPtr(arg), IntPtr.Zero, 2, timeout, out result) != IntPtr.Zero;
+
+    public static long Send(IntPtr window, uint message, int arg)
+    {
+        if (!TrySend(window, message, arg, 5000, out IntPtr result))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Notepad++ did not complete message " + message);
+        return result.ToInt64();
+    }
+
+    public static IntPtr FindEditor(IntPtr parent, int length)
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumChildWindows(parent, (window, data) =>
+        {
+            var name = new StringBuilder(32);
+            if (IsWindowVisible(window) && GetClassName(window, name, name.Capacity) != 0 &&
+                name.ToString() == "Scintilla" && TrySend(window, 2006, 0, 200, out IntPtr size) &&
+                size.ToInt64() == length)
+            {
+                found = window;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static string ReadAscii(IntPtr editor)
+    {
+        long length = Send(editor, 2006, 0); // SCI_GETLENGTH
+        if (length < 0 || length > 32)
+            throw new InvalidOperationException("Unexpected test document length: " + length);
+        var result = new StringBuilder((int)length);
+        for (int i = 0; i < length; ++i)
+            result.Append((char)(Send(editor, 2007, i) & 255)); // SCI_GETCHARAT
+        return result.ToString();
+    }
+}
