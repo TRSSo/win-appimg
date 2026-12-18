@@ -81,7 +81,23 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
             }
             throw "Notepad++ did not open probe.txt (install declined: $declinedInstall; compatibility accepted: $acceptedCompat). Launcher children: $names. Launcher dialog: $dialog. Exit code: $exit."
         }
-        if ($Mode -eq 'fallback') {
+        if ($env:WIN_APPIMG_TEST_OVERLAY_DRIVE) {
+            $overlay = $children | Where-Object Name -eq 'ovlfs.exe' | Select-Object -First 1
+            if (!$overlay -or 'dwarfs.exe' -in $children.Name -or
+                $overlay.CommandLine -notmatch '(?:^|\s)-m\s+O:(?:\s|$)' -or
+                $appInfo.ExecutablePath -ine 'O:\notepad++.exe') {
+                throw 'Drive control did not launch from the OverlayFS O: volume.'
+            }
+            $mount = 'O:\'
+            $document = Join-Path $mount 'probe.txt'
+            $sessions = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Force |
+                Where-Object { $_.Name.StartsWith('.tmp', [StringComparison]::Ordinal) })
+            if ($sessions.Count -ne 1 -or
+                !$appInfo.CommandLine.Contains($document, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Drive control started with unexpected temp root or document path.'
+            }
+            $sessionDir = $sessions[0].FullName
+        } elseif ($Mode -eq 'fallback') {
             if (!$declinedInstall -or !$acceptedCompat -or
                 ($children.Name | Where-Object { $_ -in 'dwarfs.exe', 'ovlfs.exe', 'memfs-x64.exe' })) {
                 throw 'Expected real compatibility dialogs and no mount helper processes.'
@@ -225,12 +241,15 @@ if ($Phase -eq 'write-temp-repeat') {
             foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
                 [Environment]::SetEnvironmentVariable($key, $trialScratch)
             }
-            $arm = if ($trial % 2 -eq 0) { 'ntfs-overlay-traced' } else { 'ntfs-overlay-control' }
+            $arm = if ($trial % 2 -eq 0) { 'drive-mount' } else { 'directory-mount' }
             $env:WIN_APPIMG_TEST_NTFS_LOWER = '1'
-            if ($arm -eq 'ntfs-overlay-traced') {
-                $env:WIN_APPIMG_TEST_OVERLAY_TRACE = Join-Path $trialScratch 'overlay-create.log'
+            if ($arm -eq 'drive-mount') {
+                if ((Get-PSDrive -Name O -ErrorAction SilentlyContinue) -or [IO.Directory]::Exists('O:\')) {
+                    throw 'O: already exists; not taking over any drive.'
+                }
+                $env:WIN_APPIMG_TEST_OVERLAY_DRIVE = '1'
             } else {
-                Remove-Item Env:WIN_APPIMG_TEST_OVERLAY_TRACE -ErrorAction SilentlyContinue
+                Remove-Item Env:WIN_APPIMG_TEST_OVERLAY_DRIVE -ErrorAction SilentlyContinue
             }
             $env:WIN_APPIMG_TEST_PAIR_ORDER = if ([math]::Floor(($trial - 1) / 2) % 2 -eq 0) { 'explicit' } else { 'implicit' }
             Write-Host "Trial ${trial}: ARM $arm"

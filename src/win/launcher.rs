@@ -284,8 +284,15 @@ impl Launcher<'_> {
       WritableType::None => return Ok(dwarfs_path),
     };
 
-    let ovlfs_path_name = tempname(6);
-    let ovlfs_path = self.tempdir.path().join(&ovlfs_path_name);
+    let (ovlfs_path_name, ovlfs_path) =
+      if std::env::var_os("WIN_APPIMG_TEST_OVERLAY_DRIVE").is_some() {
+        // 仅为托管 runner 对照：盘符由测试预检，启动器不卸载已有卷。
+        ("O:".to_string(), PathBuf::from(r"O:\"))
+      } else {
+        let name = tempname(6);
+        let path = self.tempdir.path().join(&name);
+        (name, path)
+      };
 
     let mut args = vec![
       "-l".to_string(),

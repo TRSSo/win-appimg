@@ -24,6 +24,6 @@ jobs:
           if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
       - run: cargo build -r --all-features --message-format=json-render-diagnostics > "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
       - run: target/release/post_build
-      - name: Compare OverlayFS Create tracing and untraced control
+      - name: Compare OverlayFS directory mount and drive mount
         timeout-minutes: 55
         run: ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -WriteTempRepeat
