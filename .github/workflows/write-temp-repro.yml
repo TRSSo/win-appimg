@@ -18,6 +18,11 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
       - run: cargo build -r --all-features --message-format=json-render-diagnostics > "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
       - run: target/release/post_build
+      - name: Repeat write-temp with File I/O tracing
+        if: ${{ matrix.replica <= 2 }}
+        timeout-minutes: 59
+        run: ./test/windows/write-temp-procmon.ps1
       - name: Repeat only write-temp as a standard user
+        if: ${{ matrix.replica > 2 }}
         timeout-minutes: 55
         run: ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -WriteTempRepeat

@@ -542,7 +542,11 @@ impl Waiter {
       {
         let explicit_name = program.path.to_wide();
         let explicit_first = order == "explicit";
-        let mut rows = String::new();
+        let when = std::time::SystemTime::now()
+          .duration_since(std::time::UNIX_EPOCH)
+          .unwrap_or_default()
+          .as_millis();
+        let mut rows = format!("failure_pid={} at_ms={when}\n", std::process::id());
         for explicit in [explicit_first, !explicit_first] {
           let mut command = cmd_wide(&program.path, &program.args);
           let mut probe: PROCESS_INFORMATION = Default::default();
