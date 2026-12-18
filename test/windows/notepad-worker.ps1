@@ -35,6 +35,7 @@ function Assert-Document([string] $File, [string] $Expected) {
 
 function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [int] $Wrap, [switch] $Save) {
     $launcher = Start-Process -FilePath $Package -PassThru
+    $null = $launcher.Handle
     $app = $null
     $declinedInstall = $false
     $acceptedCompat = $false
@@ -71,7 +72,14 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
         } while ([DateTime]::UtcNow -lt $deadline)
         if ($editor -eq [IntPtr]::Zero) {
             $names = $children.Name -join ', '
-            throw "Notepad++ did not open probe.txt (install declined: $declinedInstall; compatibility accepted: $acceptedCompat). Launcher children: $names. Visible launcher windows: $([NotepadProbe]::WindowTitles($launcher.Id))"
+            $dialog = [NotepadProbe]::WindowDetails($launcher.Id)
+            $exit = 'not available'
+            # 只关闭已确认的失败弹窗，不重试，也不把失败算作通过。
+            if ([NotepadProbe]::TryChooseDialog($launcher.Id, 'Launch error', '启动错误提示', 8) -and
+                $launcher.WaitForExit(2000)) {
+                $exit = $launcher.get_ExitCode()
+            }
+            throw "Notepad++ did not open probe.txt (install declined: $declinedInstall; compatibility accepted: $acceptedCompat). Launcher children: $names. Launcher dialog: $dialog. Exit code: $exit."
         }
         if ($Mode -eq 'fallback') {
             if (!$declinedInstall -or !$acceptedCompat -or

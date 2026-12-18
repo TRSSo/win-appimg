@@ -59,7 +59,8 @@ jobs:
           path: target/release/launcher.exe
           if-no-files-found: error
 
-      - run: target/release/post_build
+      - id: assemble_windows_tools
+        run: target/release/post_build
 
       - name: Test mounted and compatibility-mode packages as a standard user
         timeout-minutes: 9
@@ -69,7 +70,7 @@ jobs:
           $bench = $env:STARTUP_BENCHMARK -eq 'true'
           ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -StartupBenchmark:$bench
       - name: Benchmark prebuilt-image packaging
-        if: ${{ inputs.packaging_baseline || startsWith(github.head_ref, 'perf/windows-packaging-') }}
+        if: ${{ !cancelled() && steps.assemble_windows_tools.outcome == 'success' && (inputs.packaging_baseline || startsWith(github.head_ref, 'perf/windows-packaging-')) }}
         timeout-minutes: 12
         env:
           PACKAGING_BASELINE: ${{ inputs.packaging_baseline || github.event.pull_request.base.sha }}
