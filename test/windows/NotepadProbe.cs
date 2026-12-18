@@ -7,6 +7,12 @@ public static class NotepadProbe
 {
     private delegate bool ChildProc(IntPtr window, IntPtr data);
     [DllImport("user32.dll")]
+    private static extern bool EnumWindows(ChildProc callback, IntPtr data);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll")]
     private static extern bool EnumChildWindows(IntPtr window, ChildProc callback, IntPtr data);
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr window);
@@ -18,6 +24,48 @@ public static class NotepadProbe
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+
+    public static bool TryChooseDialog(uint pid, string englishTitle, string chineseTitle, int command)
+    {
+        IntPtr dialog = IntPtr.Zero;
+        EnumWindows((window, data) =>
+        {
+            GetWindowThreadProcessId(window, out uint owner);
+            if (owner != pid || !IsWindowVisible(window))
+                return true;
+            var title = new StringBuilder(256);
+            GetWindowText(window, title, title.Capacity);
+            string text = title.ToString();
+            if (!text.StartsWith(englishTitle + " - win-appimg v", StringComparison.Ordinal) &&
+                !text.StartsWith(chineseTitle + " - win-appimg v", StringComparison.Ordinal))
+                return true;
+            dialog = window;
+            return false;
+        }, IntPtr.Zero);
+        if (dialog == IntPtr.Zero)
+            return false;
+        const uint clickButton = 0x400 + 102; // TDM_CLICK_BUTTON
+        if (!PostMessage(dialog, clickButton, new IntPtr(command), IntPtr.Zero))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not choose the test dialog button.");
+        return true;
+    }
+
+    public static string WindowTitles(uint pid)
+    {
+        var titles = new System.Collections.Generic.List<string>();
+        EnumWindows((window, data) =>
+        {
+            GetWindowThreadProcessId(window, out uint owner);
+            if (owner == pid && IsWindowVisible(window))
+            {
+                var title = new StringBuilder(256);
+                if (GetWindowText(window, title, title.Capacity) != 0)
+                    titles.Add(title.ToString());
+            }
+            return true;
+        }, IntPtr.Zero);
+        return string.Join(", ", titles);
+    }
 
     public static void PostCommand(IntPtr window, int command)
     {
