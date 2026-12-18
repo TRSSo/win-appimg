@@ -130,6 +130,11 @@ try {
             # Only alter the DwarFS binary installed by this test on the hosted runner.
             $restoreDwarfs = $true
             Copy-Item -LiteralPath $oldDwarfs -Destination $dwarfsPath -Force
+            $oldHelp = & $dwarfsPath -h 2>&1
+            if ($LASTEXITCODE -ne 0 -or !($oldHelp | Select-String -SimpleMatch "dwarfs (v$oldVersion")) {
+                throw "Installed fixture did not report DwarFS $oldVersion (exit ${LASTEXITCODE}): $($oldHelp | Out-String)"
+            }
+            Write-Host ($oldHelp | Select-String -SimpleMatch "dwarfs (v$oldVersion" | Select-Object -First 1)
         } elseif ($phase -eq 'mounted') {
             Copy-Item -LiteralPath $bundledDwarfs -Destination $dwarfsPath -Force
             $restoreDwarfs = $false

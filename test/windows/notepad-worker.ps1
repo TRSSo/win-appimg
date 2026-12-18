@@ -13,8 +13,12 @@ if ($identity.User.Value -ne $ExpectedSid -or $principal.IsInRole([Security.Prin
 }
 Add-Type -Path (Join-Path $PSScriptRoot 'NotepadProbe.cs')
 if ($Phase -eq 'outdated') {
-    & (Join-Path $PSScriptRoot 'probe-runtime.exe') --check-outdated $OldVersion
-    if ($LASTEXITCODE -ne 0) { throw 'The launcher did not detect the installed old DwarFS version.' }
+    $probe = Join-Path $PSScriptRoot 'probe-runtime.exe'
+    $probeOutput = & $probe --check-outdated $OldVersion 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        throw "Old runtime probe failed (exit $LASTEXITCODE, expected DwarFS $OldVersion): $probeOutput"
+    }
+    Write-Host $probeOutput
 }
 
 function Assert-Document([string] $File, [string] $Expected) {
