@@ -26,10 +26,15 @@ jobs:
           Move-Item target/release/win-appimg-cli.exe target/release/cli-after.exe
           $file = 'src/win/launch.rs'
           $source = [IO.File]::ReadAllText((Resolve-Path $file))
-          $check = 'if mount_ready(&dep.target) {'
-          if (!$source.Contains($check)) { throw 'Readiness source did not match expected baseline edit.' }
+          $check = '(?ms)^fn mount_ready\(path: &Path\) -> bool \{\r?\n.*?^\}'
+          if ([regex]::Matches($source, $check).Count -ne 1) { throw 'Readiness source did not match expected baseline edit.' }
+          $baseline = @'
+          fn mount_ready(path: &Path) -> bool {
+            fs::metadata(path).is_ok_and(|metadata| metadata.is_dir())
+          }
+          '@
           try {
-            [IO.File]::WriteAllText((Resolve-Path $file), $source.Replace($check, 'if dep.target.is_dir() {'))
+            [IO.File]::WriteAllText((Resolve-Path $file), [regex]::Replace($source, $check, $baseline))
             cargo build -r --all-features --bin launcher
             if ($LASTEXITCODE) { throw 'Baseline launcher build failed.' }
             Copy-Item target/release/cli-raw.exe target/release/cli.exe
