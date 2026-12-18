@@ -3,8 +3,7 @@ param(
     [Parameter(Mandatory)] [string] $Cli,
     [Parameter(Mandatory)] [string] $DependImage,
     [Parameter(Mandatory)] [string] $CargoArtifacts,
-    [switch] $StartupBenchmark,
-    [string] $BenchmarkRawTools
+    [switch] $StartupBenchmark
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -77,21 +76,10 @@ try {
     if ($StartupBenchmark) {
         $direct = Join-Path $packages 'benchmark-direct'
         Copy-Item -LiteralPath $fixture -Destination $direct -Recurse
-        $variantCli = & (Join-Path $PSScriptRoot 'build-poll-variant.ps1') -Work $work -RawTools $BenchmarkRawTools -DependImage $DependImage
-        $benchmarkImage = Join-Path $work 'benchmark.dwarfs'
-        & $extractor --pack-fixture $fixture $benchmarkImage
-        if ($LASTEXITCODE -ne 0) { throw "Could not build common benchmark image: $LASTEXITCODE" }
-        foreach ($mode in 'read-only', 'write', 'write-temp', 'write-memory') {
-            $modeArgs = if ($mode -ne 'read-only') { @("--$mode") } else { @() }
-            foreach ($interval in 100, 10) {
-                $pack = if ($interval -eq 100) { $variantCli } else { $Cli }
-                $name = if ($interval -eq 100) { $mode } else { "$mode-10ms" }
-                $packArgs = @($benchmarkImage, (Join-Path $packages "benchmark-$name.exe"))
-                if ($modeArgs) { $packArgs += $modeArgs }
-                $packArgs += @('--', 'notepad++.exe', '-multiInst', '-nosession', '{}\probe.txt')
-                & $pack @packArgs
-                if ($LASTEXITCODE -ne 0) { throw "Could not build $name benchmark package: $LASTEXITCODE" }
-            }
+        & $Cli $fixture (Join-Path $packages 'benchmark-read-only.exe') -- 'notepad++.exe' '-multiInst' '-nosession' '{}\probe.txt'
+        if ($LASTEXITCODE -ne 0) { throw "Could not build read-only benchmark package: $LASTEXITCODE" }
+        foreach ($mode in 'write', 'write-temp', 'write-memory') {
+            Copy-Item -LiteralPath (Join-Path $packages "$mode.exe") -Destination (Join-Path $packages "benchmark-$mode.exe")
         }
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'startup-benchmark.ps1') -Destination $packages
     }

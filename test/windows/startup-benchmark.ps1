@@ -1,8 +1,6 @@
 # Called by notepad-worker.ps1 after it verifies the standard account and loads NotepadProbe.
 $ErrorActionPreference = 'Stop'
-$mountedModes = @('read-only', 'write', 'write-temp', 'write-memory')
-$arms = @('direct')
-foreach ($mode in $mountedModes) { $arms += @($mode, "$mode-10ms") }
+$arms = @('direct', 'read-only', 'write', 'write-temp', 'write-memory')
 $repetitions = 7
 $settingsRoot = Join-Path $PSScriptRoot 'benchmark-settings'
 $directFixture = Join-Path $PSScriptRoot 'benchmark-direct'
@@ -23,7 +21,6 @@ function Get-ProcessOffset([int] $ProcessId, [datetime] $LaunchUtc) {
 
 function Measure-Startup([string] $Mode) {
     $direct = $Mode -eq 'direct'
-    $launchMode = $Mode -replace '-10ms$', ''
     if ($direct) {
         $root = Join-Path $PSScriptRoot 'benchmark-direct'
         $program = Join-Path $root 'notepad++.exe'
@@ -50,14 +47,14 @@ function Measure-Startup([string] $Mode) {
         do {
             $window = [NotepadProbe]::FindReadyWindow('probe.txt', 'original')
             if ($window -ne [IntPtr]::Zero) { break }
-            if ($launcher.HasExited) { break }
+            if ($launcher.HasExited) { throw "$Mode exited before the document was ready." }
             Start-Sleep -Milliseconds 10
         } while ($clock.ElapsedMilliseconds -lt 20000)
         $clock.Stop()
         $readyUtc = [DateTime]::UtcNow
         if ($window -eq [IntPtr]::Zero) {
             $seen = @(Get-CimInstance Win32_Process -Filter "ProcessId = $($launcher.Id) OR ParentProcessId = $($launcher.Id)" |
-                ForEach-Object { "$($_.Name) [$([NotepadProbe]::WindowDetails($_.ProcessId))] $($_.CommandLine)" })
+                ForEach-Object { "$($_.Name) [$([NotepadProbe]::WindowTitles($_.ProcessId))] $($_.CommandLine)" })
             throw "$Mode did not load the document within 20 seconds. Processes and visible windows: $($seen -join '; ')"
         }
         $readyMs = $clock.Elapsed.TotalMilliseconds
@@ -74,8 +71,8 @@ function Measure-Startup([string] $Mode) {
             $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id)")
             $editor = $children | Where-Object { $_.ProcessId -eq $pidSeen -and $_.Name -eq 'notepad++.exe' }
             if (!$editor -or 'dwarfs.exe' -notin $children.Name -or
-                ('ovlfs.exe' -in $children.Name) -ne ($launchMode -ne 'read-only') -or
-                ('memfs-x64.exe' -in $children.Name) -ne ($launchMode -eq 'write-memory')) {
+                ('ovlfs.exe' -in $children.Name) -ne ($Mode -ne 'read-only') -or
+                ('memfs-x64.exe' -in $children.Name) -ne ($Mode -eq 'write-memory')) {
                 throw "Unexpected process topology for $Mode."
             }
             $root = Split-Path -Parent $editor.ExecutablePath
@@ -92,8 +89,8 @@ function Measure-Startup([string] $Mode) {
         $marks = [ordered]@{}
         if (!$direct) {
             $helperNames = @('dwarfs.exe')
-            if ($launchMode -eq 'write-memory') { $helperNames += 'memfs-x64.exe' }
-            if ($launchMode -ne 'read-only') { $helperNames += 'ovlfs.exe' }
+            if ($Mode -eq 'write-memory') { $helperNames += 'memfs-x64.exe' }
+            if ($Mode -ne 'read-only') { $helperNames += 'ovlfs.exe' }
             foreach ($file in $helperNames) {
                 $helper = @($children | Where-Object Name -eq $file)
                 if ($helper.Count -ne 1) { throw "Expected one $file process for $Mode." }
@@ -147,10 +144,8 @@ foreach ($mode in $arms) {
 }
 $samples = [Collections.Generic.List[object]]::new()
 for ($round = 0; $round -lt $repetitions; $round++) {
-    $order = [string[]]$arms.Clone()
-    if ($round % 2 -ne 0) { [Array]::Reverse($order) }
-    for ($i = 0; $i -lt $order.Count; $i++) {
-        $mode = $order[($i + $round) % $order.Count]
+    for ($i = 0; $i -lt $arms.Count; $i++) {
+        $mode = $arms[($i + $round) % $arms.Count]
         $measurement = Measure-Startup $mode
         $row = [ordered]@{ round = $round + 1; mode = $mode }
         foreach ($key in $measurement.Keys) {
@@ -165,37 +160,12 @@ $result.Add('## Windows startup benchmark (standard account, warmed caches)')
 $result.Add('')
 $result.Add('Launch request to visible Notepad++ window with the expected document loaded. Includes mount setup, excludes packaging, dependency installation, verification and shutdown. All modes use equivalent writable per-mode settings outside the image. First run per mode discarded. Each sample uses a new process; this is not cold-disk timing.')
 $result.Add('')
-$result.Add('| Launch mode | Passed / attempted | Median | Min–max |')
+$result.Add('| Launch mode | Samples | Median | Min–max |')
 $result.Add('| --- | ---: | ---: | ---: |')
 foreach ($mode in $arms) {
-    $ordered = @($samples | Where-Object { $_.mode -eq $mode } |
-        ForEach-Object { [double]::Parse($_.startup_ms, [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object)
+    $ordered = @($samples | Where-Object mode -eq $mode | ForEach-Object { [double]::Parse($_.startup_ms, [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object)
     $mid = [int][Math]::Floor($ordered.Count / 2)
-    $median = if ($ordered.Count) { "$(Format-Ms $ordered[$mid]) ms" } else { '—' }
-    $range = if ($ordered.Count) { "$(Format-Ms $ordered[0])–$(Format-Ms $ordered[-1]) ms" } else { '—' }
-    $result.Add("| $mode | $($ordered.Count) / $repetitions | $median | $range |")
-}
-$result.Add('')
-$result.Add('### Matched polling intervals (median milliseconds saved)')
-$result.Add('')
-$result.Add('Both launchers package the same DwarFS image and dependency bundle. Only the dependency polling interval differs; the nominal wait limit stays at 100 s. Positive values favor 10 ms. Each delta pairs the two arms in the same round.')
-$result.Add('')
-$result.Add('| Mode | Samples | Median saved | Min–max saved |')
-$result.Add('| --- | ---: | ---: | ---: |')
-foreach ($mode in $mountedModes) {
-    $deltas = @(for ($i = 1; $i -le $repetitions; $i++) {
-        $sameRound = $samples | Where-Object round -eq $i
-        $slow = @($sameRound | Where-Object mode -eq $mode)
-        $fast = @($sameRound | Where-Object mode -eq "$mode-10ms")
-        if ($slow.Count -ne 1 -or $fast.Count -ne 1) { throw "Missing pair for $mode in round $i." }
-        [double]::Parse($slow[0].startup_ms, [Globalization.CultureInfo]::InvariantCulture) -
-            [double]::Parse($fast[0].startup_ms, [Globalization.CultureInfo]::InvariantCulture)
-    }) | Sort-Object
-    $mid = [int][Math]::Floor($deltas.Count / 2)
-    $median = if ($deltas.Count) { Format-Ms $deltas[$mid] } else { '—' }
-    $range = if ($deltas.Count) { "$(Format-Ms $deltas[0]) to $(Format-Ms $deltas[-1])" } else { '—' }
-    $result.Add("| $mode | $($deltas.Count) / $repetitions | $median | $range |")
-    Write-Host "Polling comparison ${mode}: $median ms median saved (range $range; $($deltas.Count) / $repetitions pairs)"
+    $result.Add("| $mode | $($ordered.Count) | $(Format-Ms $ordered[$mid]) ms | $(Format-Ms $ordered[0])–$(Format-Ms $ordered[-1]) ms |")
 }
 $result.Add('')
 $result.Add('### Startup phases (median ms)')
@@ -213,12 +183,12 @@ $result.Add("| Mode | $($phases.Values -join ' | ') |")
 $divider = $phases.Keys | ForEach-Object { '---:' }
 $result.Add("| --- | $($divider -join ' | ') |")
 foreach ($mode in $arms) {
-    $rows = @($samples | Where-Object { $_.mode -eq $mode })
+    $rows = $samples | Where-Object mode -eq $mode
     $cells = foreach ($phase in $phases.Keys) {
         $sorted = @($rows | ForEach-Object { $_.$phase } | Where-Object { $_ -ne '' } |
             ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object)
         if ($sorted.Count -eq 0) { '—' }
-        elseif ($sorted.Count -ne $rows.Count) { throw "Missing $phase samples for $mode." }
+        elseif ($sorted.Count -ne $repetitions) { throw "Missing $phase samples for $mode." }
         else { Format-Ms $sorted[[int][Math]::Floor($sorted.Count / 2)] }
     }
     if ($cells.Count -ne $phases.Count) { throw "Unexpected number of phase columns for $mode." }
