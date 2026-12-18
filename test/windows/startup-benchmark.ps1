@@ -2,6 +2,13 @@
 $ErrorActionPreference = 'Stop'
 $arms = @('direct', 'read-only', 'write', 'write-temp', 'write-memory')
 $repetitions = 7
+$settingsRoot = Join-Path $PSScriptRoot 'benchmark-settings'
+$directFixture = Join-Path $PSScriptRoot 'benchmark-direct'
+foreach ($mode in $arms) {
+    $settings = [IO.Directory]::CreateDirectory((Join-Path $settingsRoot $mode)).FullName
+    Copy-Item -LiteralPath (Join-Path $directFixture 'config.xml') -Destination $settings
+    Copy-Item -LiteralPath (Join-Path $directFixture 'langs.model.xml') -Destination (Join-Path $settings 'langs.xml')
+}
 
 function Measure-Startup([string] $Mode) {
     $direct = $Mode -eq 'direct'
@@ -16,6 +23,8 @@ function Measure-Startup([string] $Mode) {
         $info = [Diagnostics.ProcessStartInfo]::new($program)
         $info.WorkingDirectory = $PSScriptRoot
     }
+    # Notepad++ needs writable settings even when its executable/image is read-only.
+    $info.ArgumentList.Add("-settingsDir=$(Join-Path $settingsRoot $Mode)")
     $info.UseShellExecute = $false
     if ([NotepadProbe]::FindReadyWindow('probe.txt', 'original') -ne [IntPtr]::Zero) {
         throw 'A previous benchmark window is still open.'
@@ -102,7 +111,7 @@ for ($round = 0; $round -lt $repetitions; $round++) {
 $result = [Collections.Generic.List[string]]::new()
 $result.Add('## Windows startup benchmark (standard account, warmed caches)')
 $result.Add('')
-$result.Add('Launch request to visible Notepad++ window with the expected document loaded. Includes mount setup, excludes packaging, dependency installation, verification and shutdown. First run per mode discarded. Each sample uses a new process; this is not cold-disk timing.')
+$result.Add('Launch request to visible Notepad++ window with the expected document loaded. Includes mount setup, excludes packaging, dependency installation, verification and shutdown. All modes use equivalent writable per-mode settings outside the image. First run per mode discarded. Each sample uses a new process; this is not cold-disk timing.')
 $result.Add('')
 $result.Add('| Launch mode | Samples | Median | Min–max |')
 $result.Add('| --- | ---: | ---: | ---: |')
