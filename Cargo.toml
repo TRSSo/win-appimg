@@ -18,6 +18,7 @@ include = [
   "/LICENSE",
   "/lang",
   "/src",
+  "/test/windows/extract_depend.rs",
 ]
 
 [features]
@@ -46,6 +47,10 @@ required-features = ["launcher"]
 name = "post_build"
 path = "src/bin/post_build.rs"
 required-features = ["post_build"]
+
+[[test]]
+name = "extract_depend"
+path = "test/windows/extract_depend.rs"
 
 [dependencies]
 zerompk = { version = "0", features = ["derive"], default-features = false }

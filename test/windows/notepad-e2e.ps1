@@ -16,7 +16,7 @@ $password = ConvertTo-SecureString ('Aa9!' + [guid]::NewGuid().ToString('N')) -A
 try {
     $install = Join-Path $work 'depend'
     $env:WIN_APPIMG_TEST_DEPEND_DEST = $install
-    cargo test --locked --release --test extract_depend -- --ignored
+    cargo test --locked --release --all-features --test extract_depend -- --ignored
     if ($LASTEXITCODE -ne 0) { throw "Could not extract the packaged dependency image: $LASTEXITCODE" }
 
     # Use the bundle's original installation script, not a separate MSI/copy recipe.

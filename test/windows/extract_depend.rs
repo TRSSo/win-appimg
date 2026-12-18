@@ -1,6 +1,7 @@
 #![cfg(windows)]
 
 use std::{env, fs, io, path::PathBuf};
+use win_appimg::dwarfs;
 
 #[test]
 #[ignore = "requires the dependency image produced by post_build"]
