@@ -24,9 +24,6 @@ function Get-ProcessOffset([int] $ProcessId, [datetime] $LaunchUtc) {
 function Measure-Startup([string] $Mode) {
     $direct = $Mode -eq 'direct'
     $launchMode = $Mode -replace '-10ms$', ''
-    $experimental = $Mode -ne $launchMode
-    $errorPath = Join-Path $settingsRoot "$Mode-launch-error.txt"
-    Remove-Item -LiteralPath $errorPath -Force -ErrorAction SilentlyContinue
     if ($direct) {
         $root = Join-Path $PSScriptRoot 'benchmark-direct'
         $program = Join-Path $root 'notepad++.exe'
@@ -40,7 +37,6 @@ function Measure-Startup([string] $Mode) {
     }
     # Notepad++ needs writable settings even when its executable/image is read-only.
     $info.ArgumentList.Add("-settingsDir=$(Join-Path $settingsRoot $Mode)")
-    $info.Environment['WIN_APPIMG_BENCH_LAUNCH_ERROR'] = $errorPath
     $info.UseShellExecute = $false
     if ([NotepadProbe]::FindReadyWindow('probe.txt', 'original') -ne [IntPtr]::Zero) {
         throw 'A previous benchmark window is still open.'
@@ -54,28 +50,14 @@ function Measure-Startup([string] $Mode) {
         do {
             $window = [NotepadProbe]::FindReadyWindow('probe.txt', 'original')
             if ($window -ne [IntPtr]::Zero) { break }
-            if ($launcher.HasExited -or [IO.File]::Exists($errorPath)) { break }
+            if ($launcher.HasExited) { break }
             Start-Sleep -Milliseconds 10
         } while ($clock.ElapsedMilliseconds -lt 20000)
         $clock.Stop()
         $readyUtc = [DateTime]::UtcNow
-        if ($window -eq [IntPtr]::Zero -and $experimental -and [IO.File]::Exists($errorPath)) {
-            Start-Sleep -Milliseconds 30 # Let the experimental launcher finish writing the failure record.
-            $failure = ((Get-Content -Raw -LiteralPath $errorPath) -replace '\s+', ' ').Trim()
-            if (!$failure) { throw "The experimental launcher recorded an empty failure for $Mode." }
-            return [ordered]@{
-                startup_ms = $null
-                to_first_process_ms = $null
-                dwarfs_to_next_ms = $null
-                memfs_to_overlay_ms = $null
-                overlay_to_app_ms = $null
-                app_to_document_ms = $null
-                failure = $failure
-            }
-        }
         if ($window -eq [IntPtr]::Zero) {
             $seen = @(Get-CimInstance Win32_Process -Filter "ProcessId = $($launcher.Id) OR ParentProcessId = $($launcher.Id)" |
-                ForEach-Object { "$($_.Name) [$([NotepadProbe]::WindowTitles($_.ProcessId))] $($_.CommandLine)" })
+                ForEach-Object { "$($_.Name) [$([NotepadProbe]::WindowDetails($_.ProcessId))] $($_.CommandLine)" })
             throw "$Mode did not load the document within 20 seconds. Processes and visible windows: $($seen -join '; ')"
         }
         $readyMs = $clock.Elapsed.TotalMilliseconds
@@ -134,7 +116,6 @@ function Measure-Startup([string] $Mode) {
             memfs_to_overlay_ms = if ($marks.Contains('memfs-x64.exe')) { $marks['ovlfs.exe'] - $marks['memfs-x64.exe'] } else { $null }
             overlay_to_app_ms = if ($marks.Contains('ovlfs.exe')) { $appOffset - $marks['ovlfs.exe'] } else { $null }
             app_to_document_ms = $readyMs - $appOffset
-            failure = ''
         }
         [NotepadProbe]::PostCommand($window, 41011)
         if (!$app.WaitForExit(15000) -or $app.get_ExitCode() -ne 0) { throw "$Mode editor did not exit cleanly." }
@@ -162,8 +143,7 @@ function Format-Ms([double] $Value) { $Value.ToString('F1', [Globalization.Cultu
 # Prime each path once; then rotate arm order so no mode is always first or last.
 foreach ($mode in $arms) {
     Write-Host "Warming up $mode"
-    $warmup = Measure-Startup $mode
-    if ($warmup.failure) { Write-Warning "Experimental warm-up failed ($mode): $($warmup.failure)" }
+    $null = Measure-Startup $mode
 }
 $samples = [Collections.Generic.List[object]]::new()
 for ($round = 0; $round -lt $repetitions; $round++) {
@@ -174,10 +154,9 @@ for ($round = 0; $round -lt $repetitions; $round++) {
         $measurement = Measure-Startup $mode
         $row = [ordered]@{ round = $round + 1; mode = $mode }
         foreach ($key in $measurement.Keys) {
-            $row[$key] = if ($key -eq 'failure') { $measurement[$key] } elseif ($null -ne $measurement[$key]) { Format-Ms $measurement[$key] } else { '' }
+            $row[$key] = if ($null -ne $measurement[$key]) { Format-Ms $measurement[$key] } else { '' }
         }
         $samples.Add([pscustomobject]$row)
-        if ($row.failure) { Write-Warning "Experimental startup $($round + 1)/${repetitions}: $mode failed: $($row.failure)"; continue }
         Write-Host "Startup $($round + 1)/${repetitions}: $mode $($row.startup_ms) ms; first=$($row.to_first_process_ms), dwarfs=$($row.dwarfs_to_next_ms), memfs=$($row.memfs_to_overlay_ms), overlay=$($row.overlay_to_app_ms), app=$($row.app_to_document_ms)"
     }
 }
@@ -189,7 +168,7 @@ $result.Add('')
 $result.Add('| Launch mode | Passed / attempted | Median | Min–max |')
 $result.Add('| --- | ---: | ---: | ---: |')
 foreach ($mode in $arms) {
-    $ordered = @($samples | Where-Object { $_.mode -eq $mode -and !$_.failure } |
+    $ordered = @($samples | Where-Object { $_.mode -eq $mode } |
         ForEach-Object { [double]::Parse($_.startup_ms, [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object)
     $mid = [int][Math]::Floor($ordered.Count / 2)
     $median = if ($ordered.Count) { "$(Format-Ms $ordered[$mid]) ms" } else { '—' }
@@ -199,7 +178,7 @@ foreach ($mode in $arms) {
 $result.Add('')
 $result.Add('### Matched polling intervals (median milliseconds saved)')
 $result.Add('')
-$result.Add('Both launchers package the same DwarFS image and dependency bundle. Only the dependency polling interval and loop count differ; the nominal wait limit stays at 100 s. Positive values favor 10 ms. Each delta pairs the two arms in the same round.')
+$result.Add('Both launchers package the same DwarFS image and dependency bundle. Only the dependency polling interval differs; the nominal wait limit stays at 100 s. Positive values favor 10 ms. Each delta pairs the two arms in the same round.')
 $result.Add('')
 $result.Add('| Mode | Samples | Median saved | Min–max saved |')
 $result.Add('| --- | ---: | ---: | ---: |')
@@ -209,7 +188,6 @@ foreach ($mode in $mountedModes) {
         $slow = @($sameRound | Where-Object mode -eq $mode)
         $fast = @($sameRound | Where-Object mode -eq "$mode-10ms")
         if ($slow.Count -ne 1 -or $fast.Count -ne 1) { throw "Missing pair for $mode in round $i." }
-        if ($fast[0].failure) { continue }
         [double]::Parse($slow[0].startup_ms, [Globalization.CultureInfo]::InvariantCulture) -
             [double]::Parse($fast[0].startup_ms, [Globalization.CultureInfo]::InvariantCulture)
     }) | Sort-Object
@@ -220,13 +198,6 @@ foreach ($mode in $mountedModes) {
     Write-Host "Polling comparison ${mode}: $median ms median saved (range $range; $($deltas.Count) / $repetitions pairs)"
 }
 $result.Add('')
-$failed = @($samples | Where-Object failure)
-if ($failed.Count) {
-    $result.Add('### Experimental launch failures (not retried)')
-    $result.Add('')
-    foreach ($trial in $failed) { $result.Add("- Round $($trial.round), $($trial.mode): $($trial.failure)") }
-    $result.Add('')
-}
 $result.Add('### Startup phases (median ms)')
 $result.Add('')
 $result.Add('Process creation timestamps split the critical path. A helper phase includes process creation, readiness polling and handoff until the next process is created; it is not isolated mount-service CPU time. Independent medians need not add to the total median.')
@@ -242,7 +213,7 @@ $result.Add("| Mode | $($phases.Values -join ' | ') |")
 $divider = $phases.Keys | ForEach-Object { '---:' }
 $result.Add("| --- | $($divider -join ' | ') |")
 foreach ($mode in $arms) {
-    $rows = @($samples | Where-Object { $_.mode -eq $mode -and !$_.failure })
+    $rows = @($samples | Where-Object { $_.mode -eq $mode })
     $cells = foreach ($phase in $phases.Keys) {
         $sorted = @($rows | ForEach-Object { $_.$phase } | Where-Object { $_ -ne '' } |
             ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object)

@@ -5,37 +5,21 @@ param(
     [Parameter(Mandatory)] [string] $DependImage
 )
 $ErrorActionPreference = 'Stop'
-$source = Join-Path $Work 'short-poll-source'
-$target = Join-Path $Work 'short-poll-target'
+$source = Join-Path $Work 'baseline-poll-source'
+$target = Join-Path $Work 'baseline-poll-target'
 & git worktree add --detach $source HEAD | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "Could not create isolated polling experiment worktree: $LASTEXITCODE" }
 try {
     $launch = Join-Path $source 'src/win/launch.rs'
-    $original = [IO.File]::ReadAllText($launch).Replace("`r`n", "`n")
-    $baseline = "  for _ in 0..1000 {`n    match waiter.wait_timeout(100) {"
-    $experiment = "  for _ in 0..10_000 {`n    match waiter.wait_timeout(10) {"
-    if ([regex]::Matches($original, [regex]::Escape($baseline)).Count -ne 1) {
-        throw 'The launcher readiness loop changed; refresh the 100 ms / 10 ms experiment.'
+    $original = [IO.File]::ReadAllText($launch)
+    $current = 'const DEPEND_POLL_MS: u32 = 10;'
+    $baseline = 'const DEPEND_POLL_MS: u32 = 100;'
+    if ([regex]::Matches($original, [regex]::Escape($current)).Count -ne 1) {
+        throw 'The polling interval changed; refresh the 100 ms / 10 ms comparison.'
     }
-    [IO.File]::WriteAllText($launch, $original.Replace($baseline, $experiment))
-    # The experimental launcher reports only failures; successful launches incur no trace writes.
-    $launcher = Join-Path $source 'src/win/launcher.rs'
-    $launcherSource = [IO.File]::ReadAllText($launcher)
-    $arm = '      Err(err) => self.error(&err),'
-    if ([regex]::Matches($launcherSource, [regex]::Escape($arm)).Count -ne 1) {
-        throw 'The launcher error arm changed; refresh the experiment diagnostics.'
-    }
-    $trace = @'
-      Err(err) => {
-        if let Some(path) = env::var_os("WIN_APPIMG_BENCH_LAUNCH_ERROR") {
-          let _ = fs::write(path, format!("{err:?}"));
-        }
-        self.error(&err)
-      }
-'@
-    [IO.File]::WriteAllText($launcher, $launcherSource.Replace($arm, $trace))
+    [IO.File]::WriteAllText($launch, $original.Replace($current, $baseline))
     & cargo build --manifest-path (Join-Path $source 'Cargo.toml') --release --locked --all-features --bin launcher --target-dir $target | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "Could not build the short-poll launcher: $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "Could not build the 100 ms baseline launcher: $LASTEXITCODE" }
     $release = Join-Path $target 'release'
     foreach ($file in 'cli.exe', 'depend.exe', 'post_build.exe') {
         Copy-Item -LiteralPath (Join-Path $RawTools $file) -Destination $release
@@ -49,9 +33,9 @@ try {
         Copy-Item -LiteralPath (Join-Path $dependDir $file) -Destination $target
     }
     & (Join-Path $release 'post_build.exe') | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "Could not pack the short-poll launcher: $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "Could not pack the 100 ms baseline launcher: $LASTEXITCODE" }
     if ((Get-FileHash -LiteralPath (Join-Path $target 'depend.dwarfs')).Hash -ne (Get-FileHash -LiteralPath $DependImage).Hash) {
-        throw 'The short-poll launcher did not use the original dependency bundle.'
+        throw 'The 100 ms baseline launcher did not use the original dependency bundle.'
     }
     return (Join-Path $release 'win-appimg-cli.exe')
 } finally {

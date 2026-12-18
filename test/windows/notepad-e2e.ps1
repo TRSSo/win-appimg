@@ -84,7 +84,7 @@ try {
         foreach ($mode in 'read-only', 'write', 'write-temp', 'write-memory') {
             $modeArgs = if ($mode -ne 'read-only') { @("--$mode") } else { @() }
             foreach ($interval in 100, 10) {
-                $pack = if ($interval -eq 100) { $Cli } else { $variantCli }
+                $pack = if ($interval -eq 100) { $variantCli } else { $Cli }
                 $name = if ($interval -eq 100) { $mode } else { "$mode-10ms" }
                 $packArgs = @($benchmarkImage, (Join-Path $packages "benchmark-$name.exe"))
                 if ($modeArgs) { $packArgs += $modeArgs }

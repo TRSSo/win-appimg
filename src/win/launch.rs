@@ -306,15 +306,18 @@ pub fn cmd_wide(path: &str, args: &[String]) -> Vec<u16> {
   cmd
 }
 
-/// 等待 `dep` 就绪，最多轮询 1000 次、每次 100 毫秒（约 100 秒）
+const DEPEND_POLL_MS: u32 = 10;
+const DEPEND_TIMEOUT_MS: u32 = 100_000;
+
+/// 每隔 10 毫秒检查 `dep` 是否就绪，总等待约 100 秒。
 ///
-/// 每轮先检查 `dep.target`，挂载点已出现时立即返回，不额外等待一个轮询间隔。
+/// 每轮先等子进程通知，随后检查挂载点；就绪后立即返回。
 ///
 /// 期间依赖进程退出会返回 [`LauncherError::DependExited`]，
 /// 超时仍未出现 `dep.target` 则返回 [`LauncherError::DependTimeout`]。
 fn depend_wait(waiter: &Waiter, dep: &Depend) -> Result<(), LauncherError> {
-  for _ in 0..1000 {
-    match waiter.wait_timeout(100) {
+  for _ in 0..(DEPEND_TIMEOUT_MS / DEPEND_POLL_MS) {
+    match waiter.wait_timeout(DEPEND_POLL_MS) {
       Ok((child, _)) => {
         return Err(LauncherError::DependExited(
           child.name.clone(),

@@ -50,6 +50,39 @@ public static class NotepadProbe
         return true;
     }
 
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
+    private static extern IntPtr ReadWindowText(IntPtr window, uint message, IntPtr wparam,
+        StringBuilder buffer, uint flags, uint timeout, out IntPtr result);
+
+    public static string WindowDetails(uint pid)
+    {
+        var captions = new System.Collections.Generic.List<string>();
+        EnumWindows((window, data) =>
+        {
+            GetWindowThreadProcessId(window, out uint owner);
+            if (owner != pid || !IsWindowVisible(window))
+                return true;
+            var title = new StringBuilder(256);
+            if (GetWindowText(window, title, title.Capacity) != 0)
+                captions.Add(title.ToString());
+            EnumChildWindows(window, (child, unused) =>
+            {
+                var type = new StringBuilder(32);
+                GetClassName(child, type, type.Capacity);
+                if (type.ToString() == "Static")
+                {
+                    var buffer = new StringBuilder(512);
+                    if (ReadWindowText(child, 0x000d, (IntPtr)buffer.Capacity, buffer, 2, 150, out IntPtr length) != IntPtr.Zero &&
+                        length != IntPtr.Zero)
+                        captions.Add(buffer.ToString());
+                }
+                return true;
+            }, IntPtr.Zero);
+            return true;
+        }, IntPtr.Zero);
+        return string.Join(" / ", captions);
+    }
+
     public static string WindowTitles(uint pid)
     {
         var titles = new System.Collections.Generic.List<string>();
