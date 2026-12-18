@@ -83,9 +83,12 @@ try {
         foreach ($version in 'before', 'after') {
             $packer = if ($version -eq 'before') { $ReadinessBaselineCli } else { $Cli }
             foreach ($kind in 'internal', 'external') {
-                $launchArgs = if ($kind -eq 'external') { @('--external') } else { @() }
-                $exe = if ($kind -eq 'external') { Join-Path $external 'notepad++.exe' } else { 'notepad++.exe' }
-                & $packer $fixture (Join-Path $packages "readiness-$version-$kind.exe") --write-temp @launchArgs -- $exe '-multiInst' '-nosession' '{}\probe.txt'
+                $output = Join-Path $packages "readiness-$version-$kind.exe"
+                if ($kind -eq 'external') {
+                    & $packer $fixture $output --write-temp --external -- (Join-Path $external 'notepad++.exe') '-multiInst' '-nosession' '{}\probe.txt'
+                } else {
+                    & $packer $fixture $output --write-temp -- 'notepad++.exe' '-multiInst' '-nosession' '{}\probe.txt'
+                }
                 if ($LASTEXITCODE -ne 0) { throw "Could not build readiness arm $version-$kind." }
             }
         }
