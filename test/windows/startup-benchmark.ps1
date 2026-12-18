@@ -172,12 +172,18 @@ $result.Add('### Startup phases (median ms)')
 $result.Add('')
 $result.Add('Process creation timestamps split the critical path. A helper phase includes process creation, readiness polling and handoff until the next process is created; it is not isolated mount-service CPU time. Independent medians need not add to the total median.')
 $result.Add('')
-$result.Add('| Mode | Launch to first process | DwarFS to next | MemFS to OverlayFS | OverlayFS to app | App to document |')
-$result.Add('| --- | ---: | ---: | ---: | ---: | ---: | ---: |')
-$phases = @('to_first_process_ms', 'dwarfs_to_next_ms', 'memfs_to_overlay_ms', 'overlay_to_app_ms', 'app_to_document_ms')
+$phases = [ordered]@{
+    to_first_process_ms = 'Launch to first process'
+    dwarfs_to_next_ms = 'DwarFS to next'
+    memfs_to_overlay_ms = 'MemFS to OverlayFS'
+    overlay_to_app_ms = 'OverlayFS to app'
+    app_to_document_ms = 'App to document'
+}
+$result.Add("| Mode | $($phases.Values -join ' | ') |")
+$result.Add("| --- | $(('---:' * $phases.Count) -join ' | ') |")
 foreach ($mode in $arms) {
     $rows = $samples | Where-Object mode -eq $mode
-    $cells = foreach ($phase in $phases) {
+    $cells = foreach ($phase in $phases.Keys) {
         $sorted = @($rows | ForEach-Object { $_.$phase } | Where-Object { $_ -ne '' } |
             ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object)
         if ($sorted.Count -eq 0) { '—' }
