@@ -74,6 +74,8 @@ function Measure-Startup([string] $Mode) {
             throw "Unexpected EXE or document location for $Mode."
         }
         $app = [Diagnostics.Process]::GetProcessById($pidSeen)
+        # Keep the OS process handle open so ExitCode remains readable after File > Exit.
+        $null = $app.Handle
         $overlayProc = [Diagnostics.Process]::GetProcessById($overlay.ProcessId)
         try {
             $sample = @{
