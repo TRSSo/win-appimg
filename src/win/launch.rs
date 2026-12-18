@@ -1,6 +1,7 @@
 use std::{
   fmt::Display,
-  path::PathBuf,
+  fs,
+  path::{Path, PathBuf},
   ptr::{null, null_mut},
   sync::{Arc, Mutex, OnceLock, Weak},
   time::Instant,
@@ -309,12 +310,19 @@ pub fn cmd_wide(path: &str, args: &[String]) -> Vec<u16> {
 const DEPEND_POLL_MS: u32 = 10;
 const DEPEND_TIMEOUT_MS: u32 = 100_000;
 
+// 只验证首条枚举结果，不扫描整个目录；能正常枚举的空目录同样就绪。
+fn mount_ready(path: &Path) -> bool {
+  fs::read_dir(path)
+    .and_then(|mut entries| entries.next().transpose())
+    .is_ok()
+}
+
 /// 每隔 10 毫秒检查 `dep` 是否就绪，总等待约 100 秒。
 ///
-/// 每轮先等子进程通知，随后检查挂载点；就绪后立即返回。
+/// 每轮先等子进程通知，随后尝试枚举挂载根目录；就绪后立即返回。
 ///
 /// 期间依赖进程退出会返回 [`LauncherError::DependExited`]，
-/// 超时仍未出现 `dep.target` 则返回 [`LauncherError::DependTimeout`]。
+/// 超时仍无法枚举 `dep.target` 则返回 [`LauncherError::DependTimeout`]。
 fn depend_wait(waiter: &Waiter, dep: &Depend) -> Result<(), LauncherError> {
   for _ in 0..(DEPEND_TIMEOUT_MS / DEPEND_POLL_MS) {
     match waiter.wait_timeout(DEPEND_POLL_MS) {
@@ -328,8 +336,8 @@ fn depend_wait(waiter: &Waiter, dep: &Depend) -> Result<(), LauncherError> {
       Err(ERROR_OPERATION_ABORTED) => return Err(LauncherError::Stopped),
       Err(code) => return Err(LauncherError::Win32(code)),
     }
-    // 文件夹存在，依赖启动成功（经过实测确定第一轮循环开始时文件夹不存在，所以写在结尾）
-    if dep.target.is_dir() {
+    // WinFsp 可能先发布挂载点，再启动分发器；仅判断目录存在不够。
+    if mount_ready(&dep.target) {
       return Ok(());
     }
   }
@@ -742,6 +750,23 @@ mod tests {
       LauncherError::DependTimeout("dwarfs".to_string(), PathBuf::from("x")).code(),
       3
     );
+  }
+
+  #[test]
+  fn mount_readiness_accepts_empty_and_populated_directories() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(mount_ready(root.path()));
+    fs::write(root.path().join("payload.txt"), b"payload").unwrap();
+    assert!(mount_ready(root.path()));
+  }
+
+  #[test]
+  fn mount_readiness_rejects_missing_and_non_directory_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("payload.txt");
+    assert!(!mount_ready(&file));
+    fs::write(&file, b"payload").unwrap();
+    assert!(!mount_ready(&file));
   }
 
   #[test]

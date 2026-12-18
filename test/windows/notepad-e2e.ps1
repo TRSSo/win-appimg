@@ -73,6 +73,10 @@ try {
         & $Cli $fixture (Join-Path $packages "$mode.exe") "--$mode" -- 'notepad++.exe' '-multiInst' '-nosession' '{}\probe.txt'
         if ($LASTEXITCODE -ne 0) { throw "Could not build --$mode package: $LASTEXITCODE" }
     }
+    $external = Join-Path $packages 'external-editor'
+    Copy-Item -LiteralPath $fixture -Destination $external -Recurse
+    & $Cli $fixture (Join-Path $packages 'external-write-temp.exe') --write-temp --external -- (Join-Path $external 'notepad++.exe') '-multiInst' '-nosession' '{}\probe.txt'
+    if ($LASTEXITCODE -ne 0) { throw "Could not build the external editor package: $LASTEXITCODE" }
     if ($StartupBenchmark) {
         $direct = Join-Path $packages 'benchmark-direct'
         Copy-Item -LiteralPath $fixture -Destination $direct -Recurse
