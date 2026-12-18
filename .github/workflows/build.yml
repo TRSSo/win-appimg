@@ -11,6 +11,10 @@ on:
         description: Measure Windows application startup
         type: boolean
         default: false
+      packaging_baseline:
+        description: Compare prebuilt-image packaging against this full commit SHA
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -64,6 +68,13 @@ jobs:
         run: |
           $bench = $env:STARTUP_BENCHMARK -eq 'true'
           ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -StartupBenchmark:$bench
+      - name: Benchmark prebuilt-image packaging
+        if: ${{ inputs.packaging_baseline || startsWith(github.head_ref, 'perf/windows-packaging-') }}
+        timeout-minutes: 12
+        env:
+          PACKAGING_BASELINE: ${{ inputs.packaging_baseline || github.event.pull_request.base.sha }}
+        run: ./test/windows/packaging-benchmark.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -Baseline "$env:PACKAGING_BASELINE"
+
       - run: |
           Get-ChildItem -Path target/release/win-appimg-* | ForEach-Object {
             Move-Item -Path $_.FullName -Destination "$($_.BaseName)-windows-x64$($_.Extension)"
