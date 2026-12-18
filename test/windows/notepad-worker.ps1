@@ -181,129 +181,7 @@ function Write-OverlayCreateTrace([string] $Path, [long] $Before) {
         if ($line -match '\]:\s+(?:0x)?([0-9A-Fa-f]+):\s+>>Create\b.*?"([^"]+)"') {
             $hint = $Matches[1]
             $leaf = [IO.Path]::GetFileName($Matches[2])
-            if ($leaf -match '^[A-Za-z0-9_+.-]{1,80}\.(?:exe|dll|manifest|config|txt)
-    $package = Join-Path $PSScriptRoot 'write-temp.exe'
-    $data = [IO.Path]::ChangeExtension($package, 'data')
-    $before = (Get-FileHash -LiteralPath $package).Hash
-    $scratch = $env:TEMP
-    $failed = 0
-    $done = 0
-    $firstFailed = 0
-    $relaunchFailed = 0
-    $relaunches = 0
-    $windowed = $env:WIN_APPIMG_TEST_TRACE_WINDOW -eq '1'
-    $planned = if ($windowed) { 24 } else { 80 }
-    try {
-        foreach ($trial in 1..$planned) {
-            $trialScratch = [IO.Directory]::CreateDirectory((Join-Path $scratch "trial-$trial")).FullName
-            foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
-                [Environment]::SetEnvironmentVariable($key, $trialScratch)
-            }
-            $arm = if ($trial % 2 -eq 0) { 'ntfs-overlay-traced' } else { 'ntfs-overlay-control' }
-            $env:WIN_APPIMG_TEST_NTFS_LOWER = '1'
-            if ($arm -eq 'ntfs-overlay-traced') {
-                $env:WIN_APPIMG_TEST_OVERLAY_TRACE = Join-Path $trialScratch 'overlay-create.log'
-            } else {
-                Remove-Item Env:WIN_APPIMG_TEST_OVERLAY_TRACE -ErrorAction SilentlyContinue
-            }
-            $env:WIN_APPIMG_TEST_PAIR_ORDER = if ([math]::Floor(($trial - 1) / 2) % 2 -eq 0) { 'explicit' } else { 'implicit' }
-            Write-Host "Trial ${trial}: ARM $arm"
-            $trace = Join-Path $trialScratch 'launch-error.txt'
-            $env:WIN_APPIMG_TEST_LAUNCH_TRACE = $trace
-            $stage = 'first launch / save'
-            $done++
-            try {
-                Invoke-Editor $package 'write-temp' 'original' 0 -Save
-                if (Test-Path -LiteralPath $data) { throw 'Transient mode left a persistent data directory.' }
-                $stage = 'relaunch'
-                $relaunches++
-                if ($env:WIN_APPIMG_TEST_OVERLAY_TRACE) {
-                    Remove-Item -LiteralPath $env:WIN_APPIMG_TEST_OVERLAY_TRACE -ErrorAction SilentlyContinue
-                }
-                Invoke-Editor $package 'write-temp' 'original' 0
-                if (Test-Path -LiteralPath $data) { throw 'Transient relaunch left a persistent data directory.' }
-                if ((Get-FileHash -LiteralPath $package).Hash -ne $before) { throw 'Single-file package changed.' }
-                Write-Host "Trial ${trial}: PASS"
-            } catch {
-                $failed++
-                if ($stage -eq 'relaunch') { $relaunchFailed++ } else { $firstFailed++ }
-                Write-Host "Trial ${trial}: FAIL ($stage): $($_.Exception.Message)"
-                if (Test-Path -LiteralPath $trace -PathType Leaf) {
-                    $errorText = (Get-Content -LiteralPath $trace -Raw -Encoding utf8).Trim()
-                    Write-Host "Trial ${trial}: LAUNCH_TRACE $errorText"
-                } else {
-                    Write-Host "Trial ${trial}: LAUNCH_TRACE not written"
-                }
-                $spawnTrace = [IO.Path]::ChangeExtension($trace, 'spawn.txt')
-                if (Test-Path -LiteralPath $spawnTrace -PathType Leaf) {
-                    $spawnText = (Get-Content -LiteralPath $spawnTrace -Raw -Encoding utf8).Trim()
-                    Write-Host "Trial ${trial}: SPAWN_TRACE $spawnText"
-                }
-                $pairTrace = [IO.Path]::ChangeExtension($trace, 'pair.txt')
-                if (Test-Path -LiteralPath $pairTrace -PathType Leaf) {
-                    $pairText = (Get-Content -LiteralPath $pairTrace -Raw -Encoding utf8).Trim()
-                    Write-Host "Trial ${trial}: PAIR_TRACE $pairText"
-                    if ($env:WIN_APPIMG_TEST_OVERLAY_TRACE -and $pairText -match 'overlay_before_probes_bytes=(\d+)') {
-                        Write-OverlayCreateTrace $env:WIN_APPIMG_TEST_OVERLAY_TRACE ([long]$Matches[1])
-                    }
-                }
-                # 不能让残留的持久状态污染后续样本。
-                if ((Test-Path -LiteralPath $data) -or (Get-FileHash -LiteralPath $package).Hash -ne $before) { throw }
-                if ($windowed -and (Test-Path -LiteralPath $pairTrace -PathType Leaf)) { break }
-            }
-        }
-    } finally {
-        $rows.Add('## Repeated Notepad++ --write-temp acceptance (standard Windows account)')
-        $rows.Add('')
-        $rows.Add("- Failed rounds: $failed / $done (planned: $planned)")
-        $rows.Add("- First launch/save failures: $firstFailed / $done")
-        $rows.Add("- Relaunch failures: $relaunchFailed / $relaunches")
-        $rows.Add('- See the job log for each failure message and any launch dialog.')
-        $rows | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'result.md') -Encoding utf8
-        Write-Host "RESULT failed_rounds=$failed rounds=$done first_failed=$firstFailed relaunch_failed=$relaunchFailed relaunches=$relaunches"
-    }
-    if ($failed) { throw "$failed of $done write-temp rounds failed." }
-    return
-}
-
-$rows.Add("## WinAppImg: Notepad++ acceptance ($Phase, standard Windows account)")
-$rows.Add('')
-$rows.Add('| Mode | First launch | Relaunch | Result |')
-$rows.Add('| --- | --- | --- | --- |')
-try {
-    $modes = if ($Phase -ne 'mounted') { @('fallback') } else { @('write', 'write-temp', 'write-memory') }
-    foreach ($mode in $modes) {
-        $name = if ($mode -eq 'fallback') { 'write' } else { $mode }
-        $package = Join-Path $PSScriptRoot "$name.exe"
-        $data = [IO.Path]::ChangeExtension($package, 'data')
-        $before = (Get-FileHash -LiteralPath $package).Hash
-        try {
-            Write-Host "Testing --$mode"
-            Invoke-Editor $package $mode 'original' 0 -Save
-            if ($mode -eq 'write') {
-                Assert-Document (Join-Path $data 'probe.txt') 'original!'
-                Invoke-Editor $package $mode 'original!' 1
-                $result = 'Document and word wrap retained'
-            } else {
-                if (Test-Path -LiteralPath $data) { throw 'Transient mode left a persistent data directory.' }
-                Invoke-Editor $package $mode 'original' 0
-                if (Test-Path -LiteralPath $data) { throw 'Transient relaunch left a persistent data directory.' }
-                $result = 'Original document and word wrap restored'
-            }
-            if ((Get-FileHash -LiteralPath $package).Hash -ne $before) { throw 'Single-file package changed.' }
-            $first = if ($mode -eq 'fallback') { 'Extracted, edited and saved without mounting' } else { 'Mounted, edited and saved' }
-            $rows.Add("| $mode | $first | $result | Passed; cleaned up; EXE unchanged |")
-        } catch {
-            $rows.Add("| $mode | See CI log | Not verified | Failed |")
-            throw
-        }
-    }
-} finally {
-    $rows | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'result.md') -Encoding utf8
-}
-) {
-                $pending[$hint] = $leaf
-            }
+            if ($leaf -match '^[A-Za-z0-9_+.-]{1,80}\.(?:exe|dll|manifest|config|txt)$') { $pending[$hint] = $leaf }
         } elseif ($line -match '\]:\s+(?:0x)?([0-9A-Fa-f]+):\s+<<Create\s+IoStatus=([0-9A-Fa-f]+)') {
             $hint = $Matches[1]
             if ($pending.ContainsKey($hint)) {
@@ -314,7 +192,7 @@ try {
             }
         }
     }
-    Write-Host "OVL_TRACE pre_probe_bytes=$Before matched=$matched"
+    Write-Host "OVL_TRACE bytes=$Before matched=$matched"
 }
 
 if ($Phase -eq 'write-temp-repeat') {
@@ -327,6 +205,7 @@ if ($Phase -eq 'write-temp-repeat') {
     $firstFailed = 0
     $relaunchFailed = 0
     $relaunches = 0
+    $traceValidated = $false
     $windowed = $env:WIN_APPIMG_TEST_TRACE_WINDOW -eq '1'
     $planned = if ($windowed) { 24 } else { 80 }
     try {
@@ -356,6 +235,14 @@ if ($Phase -eq 'write-temp-repeat') {
                 Invoke-Editor $package 'write-temp' 'original' 0
                 if (Test-Path -LiteralPath $data) { throw 'Transient relaunch left a persistent data directory.' }
                 if ((Get-FileHash -LiteralPath $package).Hash -ne $before) { throw 'Single-file package changed.' }
+                if (!$traceValidated -and $env:WIN_APPIMG_TEST_OVERLAY_TRACE) {
+                    $healthyLog = Get-Item -LiteralPath $env:WIN_APPIMG_TEST_OVERLAY_TRACE -ErrorAction SilentlyContinue
+                    if ($healthyLog -and $healthyLog.Length -gt 0) {
+                        Write-Host "OVL_TRACE healthy trial=$trial"
+                        Write-OverlayCreateTrace $healthyLog.FullName $healthyLog.Length
+                        $traceValidated = $true
+                    }
+                }
                 Write-Host "Trial ${trial}: PASS"
             } catch {
                 $failed++
