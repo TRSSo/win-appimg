@@ -242,24 +242,26 @@ if ($Phase -eq 'write-temp-repeat') {
             foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
                 [Environment]::SetEnvironmentVariable($key, $trialScratch)
             }
-            $arm = if ($trial % 2 -eq 0) { 'drive-mount' } else { 'directory-mount' }
+            $arm = if ($trial % 2 -eq 0) { 'pre-exec-sample' } else { 'directory-control' }
             $env:WIN_APPIMG_TEST_NTFS_LOWER = '1'
-            if ($arm -eq 'drive-mount') {
-                if ((Get-PSDrive -Name O -ErrorAction SilentlyContinue) -or [IO.Directory]::Exists('O:\')) {
-                    throw 'O: already exists; not taking over any drive.'
-                }
-                $env:WIN_APPIMG_TEST_OVERLAY_DRIVE = '1'
+            if ($arm -eq 'pre-exec-sample') {
+                $env:WIN_APPIMG_TEST_PRE_EXEC_PROBE = '1'
             } else {
-                Remove-Item Env:WIN_APPIMG_TEST_OVERLAY_DRIVE -ErrorAction SilentlyContinue
+                Remove-Item Env:WIN_APPIMG_TEST_PRE_EXEC_PROBE -ErrorAction SilentlyContinue
             }
             $env:WIN_APPIMG_TEST_PAIR_ORDER = if ([math]::Floor(($trial - 1) / 2) % 2 -eq 0) { 'explicit' } else { 'implicit' }
             Write-Host "Trial ${trial}: ARM $arm"
             $trace = Join-Path $trialScratch 'launch-error.txt'
             $env:WIN_APPIMG_TEST_LAUNCH_TRACE = $trace
+            $preExec = [IO.Path]::ChangeExtension($trace, 'pre-exec.txt')
             $stage = 'first launch / save'
             $done++
             try {
                 Invoke-Editor $package 'write-temp' 'original' 0 -Save
+                if (Test-Path -LiteralPath $preExec) {
+                    Write-Host "Trial ${trial}: PRE_EXEC first $(Get-Content -LiteralPath $preExec -Raw)"
+                    Remove-Item -LiteralPath $preExec
+                }
                 if (Test-Path -LiteralPath $data) { throw 'Transient mode left a persistent data directory.' }
                 $stage = 'relaunch'
                 $relaunches++
@@ -267,6 +269,9 @@ if ($Phase -eq 'write-temp-repeat') {
                     Remove-Item -LiteralPath $env:WIN_APPIMG_TEST_OVERLAY_TRACE -ErrorAction Stop
                 }
                 Invoke-Editor $package 'write-temp' 'original' 0
+                if (Test-Path -LiteralPath $preExec) {
+                    Write-Host "Trial ${trial}: PRE_EXEC relaunch $(Get-Content -LiteralPath $preExec -Raw)"
+                }
                 if (Test-Path -LiteralPath $data) { throw 'Transient relaunch left a persistent data directory.' }
                 if ((Get-FileHash -LiteralPath $package).Hash -ne $before) { throw 'Single-file package changed.' }
                 if (!$traceValidated -and $env:WIN_APPIMG_TEST_OVERLAY_TRACE) {
@@ -284,6 +289,9 @@ if ($Phase -eq 'write-temp-repeat') {
                 Write-Host "Trial ${trial}: PASS"
             } catch {
                 $failed++
+                if (Test-Path -LiteralPath $preExec) {
+                    Write-Host "Trial ${trial}: PRE_EXEC failed-stage=$stage $(Get-Content -LiteralPath $preExec -Raw)"
+                }
                 if ($stage -eq 'relaunch') { $relaunchFailed++ } else { $firstFailed++ }
                 Write-Host "Trial ${trial}: FAIL ($stage): $($_.Exception.Message)"
                 if (Test-Path -LiteralPath $trace -PathType Leaf) {

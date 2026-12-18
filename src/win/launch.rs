@@ -528,6 +528,32 @@ impl Waiter {
         .map(|info| info.len())
     };
     let before_spawn = overlay_len();
+    // 诊断分支：只采样，不等待、不重试，也不把读取失败变成启动条件。
+    let exec_probe = if name == "App"
+      && std::env::var_os("WIN_APPIMG_TEST_PRE_EXEC_PROBE").is_some()
+    {
+      use std::os::windows::fs::OpenOptionsExt;
+      let start = std::time::Instant::now();
+      let outcome = std::fs::OpenOptions::new()
+        .access_mode(0x20) // FILE_EXECUTE
+        .open(&program.path)
+        .map(drop)
+        .map_err(|err| err.raw_os_error());
+      Some((outcome, start.elapsed().as_micros()))
+    } else {
+      None
+    };
+    let record_exec_probe = |create_error: Option<u32>| {
+      if let (Some((outcome, elapsed)), Some(trace)) = (
+        exec_probe,
+        std::env::var_os("WIN_APPIMG_TEST_LAUNCH_TRACE"),
+      ) {
+        let _ = std::fs::write(
+          std::path::PathBuf::from(trace).with_extension("pre-exec.txt"),
+          format!("open={outcome:?} elapsed_us={elapsed} create_error={create_error:?}"),
+        );
+      }
+    };
 
     if unsafe {
       CreateProcessW(
@@ -545,6 +571,7 @@ impl Waiter {
     } == FALSE
     {
       let code = unsafe { GetLastError() };
+      record_exec_probe(Some(code));
       if name == "App"
         && let (Some(trace), Some(order)) = (
           std::env::var_os("WIN_APPIMG_TEST_LAUNCH_TRACE"),
@@ -606,6 +633,7 @@ impl Waiter {
       }
       return Err(trace_failure("CreateProcessW", code));
     }
+    record_exec_probe(None);
     if let (Some(end), Some(trace)) = (
       overlay_len(),
       std::env::var_os("WIN_APPIMG_TEST_LAUNCH_TRACE"),
