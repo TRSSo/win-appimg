@@ -29,7 +29,9 @@ try {
             ForEach-Object { 'dependency=' + (Split-Path -Parent $_) }
         $messages | Where-Object reason -eq 'build-script-executed' | ForEach-Object { $_.linked_paths }
     ) | Sort-Object -Unique
-    $rustArgs = @('--edition=2024', '-C', 'panic=abort', '--extern', "win_appimg=$($library[0])")
+    # Match the release library's fat LTO and panic strategy so rustc reads its LLVM bitcode.
+    $rustArgs = @('--edition=2024', '-C', 'panic=abort', '-C', 'lto=fat', '-C', 'opt-level=2',
+        '--extern', "win_appimg=$($library[0])")
     foreach ($dir in $search) { $rustArgs += @('-L', $dir) }
     $extractor = Join-Path $work 'extract_depend.exe'
     & rustc @rustArgs -o $extractor (Join-Path $PSScriptRoot 'extract_depend.rs')
