@@ -92,9 +92,10 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
             $document = Join-Path $mount 'probe.txt'
             $sessions = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Force |
                 Where-Object { $_.Name.StartsWith('.tmp', [StringComparison]::Ordinal) })
-            if ($sessions.Count -ne 1 -or
-                !$appInfo.CommandLine.Contains($document, [StringComparison]::OrdinalIgnoreCase)) {
-                throw 'Drive control started with unexpected temp root or document path.'
+            if ($sessions.Count -ne 1) { throw "Drive control expected one session directory, found $($sessions.Count)." }
+            # Root O:\ ends with a separator; the fixture's {}\probe.txt adds a second one.
+            if ($appInfo.CommandLine -notmatch '(?:^|[\s"])O:\\+probe[.]txt(?:[\s"]|$)') {
+                throw 'Drive control received an unexpected document argument.'
             }
             $sessionDir = $sessions[0].FullName
         } elseif ($Mode -eq 'fallback') {
