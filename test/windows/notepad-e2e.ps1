@@ -24,10 +24,25 @@ try {
     $build = Join-Path $helperTarget 'debug'
     $library = Join-Path $build 'libwin_appimg.rlib'
     $deps = Join-Path $build 'deps'
+    if (!(Test-Path -LiteralPath $library -PathType Leaf) -or !(Test-Path -LiteralPath $deps -PathType Container)) {
+        throw "The helper library or dependency directory was not produced: $library, $deps"
+    }
     $extractor = Join-Path $work 'extract_depend.exe'
     & rustc --edition=2024 --extern "win_appimg=$library" -L "dependency=$deps" `
         -o $extractor (Join-Path $PSScriptRoot 'extract_depend.rs')
-    if ($LASTEXITCODE -ne 0) { throw "Could not compile the dependency extractor: $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) {
+        $rustcCode = $LASTEXITCODE
+        # Surface the exact missing transitive crate when direct linkage fails.
+        $oldLog = $env:RUSTC_LOG
+        try {
+            $env:RUSTC_LOG = 'rustc_metadata::locator=info'
+            & rustc --edition=2024 --emit=metadata --extern "win_appimg=$library" -L "dependency=$deps" `
+                -o (Join-Path $work 'extract_depend.rmeta') (Join-Path $PSScriptRoot 'extract_depend.rs')
+        } finally {
+            $env:RUSTC_LOG = $oldLog
+        }
+        throw "Could not compile the dependency extractor: $rustcCode"
+    }
     & $extractor $DependImage $install
     if ($LASTEXITCODE -ne 0) { throw "Could not extract the packaged dependency image: $LASTEXITCODE" }
 

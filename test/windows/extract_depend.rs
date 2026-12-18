@@ -1,5 +1,7 @@
 use std::{env, fs, io, path::PathBuf};
 
+extern crate win_appimg;
+
 use win_appimg::dwarfs;
 
 fn main() -> io::Result<()> {
