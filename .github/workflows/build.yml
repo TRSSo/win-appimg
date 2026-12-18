@@ -52,7 +52,7 @@ jobs:
 
       - name: Test Notepad++ single-file packages as a standard user
         timeout-minutes: 9
-        run: ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -RuntimeAssets target
+        run: ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs
       - run: |
           Get-ChildItem -Path target/release/win-appimg-* | ForEach-Object {
             Move-Item -Path $_.FullName -Destination "$($_.BaseName)-windows-x64$($_.Extension)"

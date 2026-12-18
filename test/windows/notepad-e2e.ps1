@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Cli,
-    [Parameter(Mandatory)] [string] $RuntimeAssets
+    [Parameter(Mandatory)] [string] $DependImage
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -14,27 +14,23 @@ $account = $null
 $worker = $null
 $password = ConvertTo-SecureString ('Aa9!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
 try {
-    $msi = Join-Path $assets 'winfsp.msi'
-    $installLog = Join-Path $work 'winfsp-install.log'
-    $installer = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @(
-        '/i', ('"{0}"' -f $msi), '/qn', '/norestart', 'ADDLOCAL=F.Developer',
-        '/l*v', ('"{0}"' -f $installLog)
-    )
-    if ($installer.ExitCode -ne 0) {
-        Get-Content -LiteralPath $installLog -Tail 60
-        throw "WinFsp installation failed: $($installer.ExitCode)"
+    $install = Join-Path $work 'depend'
+    $env:WIN_APPIMG_TEST_DEPEND_DEST = $install
+    cargo test --locked --release --test extract_depend -- --ignored
+    if ($LASTEXITCODE -ne 0) { throw "Could not extract the packaged dependency image: $LASTEXITCODE" }
+
+    # Use the bundle's original installation script, not a separate MSI/copy recipe.
+    Push-Location -LiteralPath $install
+    try {
+        & cmd.exe /d /v:on /c install.cmd
+        $installCode = $LASTEXITCODE
+        if ($installCode -ne 0) {
+            if (Test-Path -LiteralPath 'install.log') { Get-Content -LiteralPath 'install.log' -Tail 60 }
+            throw "Packaged install.cmd failed: $installCode"
+        }
+    } finally {
+        Pop-Location
     }
-    $bin = @(
-        (Join-Path ${env:ProgramFiles(x86)} 'WinFsp/bin')
-        (Join-Path $env:ProgramFiles 'WinFsp/bin')
-    ) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'winfsp-x64.dll') } | Select-Object -First 1
-    if (!$bin -or !(Test-Path -LiteralPath (Join-Path $bin 'memfs-x64.exe'))) {
-        throw 'WinFsp DLL or MemFS fixture was not installed.'
-    }
-    $dwarfs = [IO.Directory]::CreateDirectory((Join-Path $work 'dwarfs')).FullName
-    & 7z e (Join-Path $assets 'dwarfs.7z') "-o$dwarfs" -y | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "DwarFS archive extraction failed: $LASTEXITCODE" }
-    Copy-Item -LiteralPath (Join-Path $dwarfs 'dwarfs.exe'), (Join-Path $assets 'ovlfs.exe') -Destination $bin
 
     $fixture = Join-Path $work 'fixture'
     $zip = Join-Path $work 'notepad-plus-plus.zip'
