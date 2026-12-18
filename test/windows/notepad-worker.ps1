@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $ExpectedSid,
-    [Parameter(Mandatory)] [ValidateSet('fallback', 'outdated', 'mounted', 'benchmark')] [string] $Phase,
+    [Parameter(Mandatory)] [ValidateSet('fallback', 'outdated', 'mounted', 'benchmark', 'readiness-ab')] [string] $Phase,
     [string] $OldVersion
 )
 $ErrorActionPreference = 'Stop'
@@ -12,6 +12,10 @@ if ($identity.User.Value -ne $ExpectedSid -or $principal.IsInRole([Security.Prin
     throw 'Worker is not running under the expected standard account.'
 }
 Add-Type -Path (Join-Path $PSScriptRoot 'NotepadProbe.cs')
+if ($Phase -eq 'readiness-ab') {
+    & (Join-Path $PSScriptRoot 'readiness-ab.ps1')
+    return
+}
 if ($Phase -eq 'benchmark') {
     & (Join-Path $PSScriptRoot 'startup-benchmark.ps1')
     return

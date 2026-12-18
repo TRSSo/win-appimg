@@ -1,0 +1,44 @@
+name: Windows mount readiness A/B
+on:
+  push:
+    branches: [test/windows-mount-readiness-ab]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2, 3, 4]
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - name: Build matched launchers and packers
+        shell: pwsh
+        run: |
+          cargo build -r --all-features --message-format=json-render-diagnostics > "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
+          if ($LASTEXITCODE) { throw 'Fixed build failed.' }
+          Copy-Item target/release/cli.exe target/release/cli-raw.exe
+          target/release/post_build
+          if ($LASTEXITCODE) { throw 'Fixed packer setup failed.' }
+          Move-Item target/release/win-appimg-cli.exe target/release/cli-after.exe
+          $file = 'src/win/launch.rs'
+          $source = [IO.File]::ReadAllText((Resolve-Path $file))
+          $check = 'if mount_ready(&dep.target) {'
+          if (!$source.Contains($check)) { throw 'Readiness source did not match expected baseline edit.' }
+          try {
+            [IO.File]::WriteAllText((Resolve-Path $file), $source.Replace($check, 'if dep.target.is_dir() {'))
+            cargo build -r --all-features --bin launcher
+            if ($LASTEXITCODE) { throw 'Baseline launcher build failed.' }
+            Copy-Item target/release/cli-raw.exe target/release/cli.exe
+            target/release/post_build
+            if ($LASTEXITCODE) { throw 'Baseline packer setup failed.' }
+            Move-Item target/release/win-appimg-cli.exe target/release/cli-before.exe
+          } finally {
+            [IO.File]::WriteAllText((Resolve-Path $file), $source)
+          }
+      - name: Compare fresh mounts with mounted and external EXEs
+        shell: pwsh
+        run: ./test/windows/notepad-e2e.ps1 -Cli target/release/cli-after.exe -ReadinessBaselineCli target/release/cli-before.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"

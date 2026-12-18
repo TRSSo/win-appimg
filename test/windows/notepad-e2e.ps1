@@ -3,13 +3,15 @@ param(
     [Parameter(Mandatory)] [string] $Cli,
     [Parameter(Mandatory)] [string] $DependImage,
     [Parameter(Mandatory)] [string] $CargoArtifacts,
-    [switch] $StartupBenchmark
+    [switch] $StartupBenchmark,
+    [string] $ReadinessBaselineCli
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'This test installs a driver and creates a temporary account; run it only on a GitHub-hosted Windows runner.'
 }
 $Cli = (Resolve-Path -LiteralPath $Cli).Path
+if ($ReadinessBaselineCli) { $ReadinessBaselineCli = (Resolve-Path -LiteralPath $ReadinessBaselineCli).Path }
 $DependImage = (Resolve-Path -LiteralPath $DependImage).Path
 $work = [IO.Directory]::CreateDirectory((Join-Path $env:PUBLIC ('win-appimg-e2e-' + [guid]::NewGuid().ToString('N')))).FullName
 $account = $null
@@ -77,6 +79,18 @@ try {
     Copy-Item -LiteralPath $fixture -Destination $external -Recurse
     & $Cli $fixture (Join-Path $packages 'external-write-temp.exe') --write-temp --external -- (Join-Path $external 'notepad++.exe') '-multiInst' '-nosession' '{}\probe.txt'
     if ($LASTEXITCODE -ne 0) { throw "Could not build the external editor package: $LASTEXITCODE" }
+    if ($ReadinessBaselineCli) {
+        foreach ($version in 'before', 'after') {
+            $packer = if ($version -eq 'before') { $ReadinessBaselineCli } else { $Cli }
+            foreach ($kind in 'internal', 'external') {
+                $launchArgs = if ($kind -eq 'external') { @('--external') } else { @() }
+                $exe = if ($kind -eq 'external') { Join-Path $external 'notepad++.exe' } else { 'notepad++.exe' }
+                & $packer $fixture (Join-Path $packages "readiness-$version-$kind.exe") --write-temp @launchArgs -- $exe '-multiInst' '-nosession' '{}\probe.txt'
+                if ($LASTEXITCODE -ne 0) { throw "Could not build readiness arm $version-$kind." }
+            }
+        }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'readiness-ab.ps1') -Destination $packages
+    }
     if ($StartupBenchmark) {
         $direct = Join-Path $packages 'benchmark-direct'
         Copy-Item -LiteralPath $fixture -Destination $direct -Recurse
@@ -120,10 +134,10 @@ try {
         $info.ArgumentList.Add($arg)
     }
     $report = Join-Path $packages 'result.md'
-    $phases = @('fallback', 'outdated', 'mounted')
+    $phases = if ($ReadinessBaselineCli) { @('readiness-ab') } else { @('fallback', 'outdated', 'mounted') }
     if ($StartupBenchmark) { $phases += 'benchmark' }
     foreach ($phase in $phases) {
-        if ($phase -eq 'outdated') {
+        if ($phase -in 'outdated', 'readiness-ab') {
             # Use the bundle's original installation script, not a separate MSI/copy recipe.
             Push-Location -LiteralPath $install
             try {
@@ -144,14 +158,16 @@ try {
             if ((Get-FileHash -LiteralPath $dwarfsPath).Hash -ne (Get-FileHash -LiteralPath $bundledDwarfs).Hash) {
                 throw 'Installed DwarFS does not match the packaged binary.'
             }
-            # Only alter the DwarFS binary installed by this test on the hosted runner.
-            $restoreDwarfs = $true
-            Copy-Item -LiteralPath $oldDwarfs -Destination $dwarfsPath -Force
-            $oldHelp = & $dwarfsPath -h 2>&1
-            if ($LASTEXITCODE -ne 0 -or !($oldHelp | Select-String -SimpleMatch "dwarfs (v$oldVersion")) {
-                throw "Installed fixture did not report DwarFS $oldVersion (exit ${LASTEXITCODE}): $($oldHelp | Out-String)"
+            if ($phase -eq 'outdated') {
+                # Only alter the DwarFS binary installed by this test on the hosted runner.
+                $restoreDwarfs = $true
+                Copy-Item -LiteralPath $oldDwarfs -Destination $dwarfsPath -Force
+                $oldHelp = & $dwarfsPath -h 2>&1
+                if ($LASTEXITCODE -ne 0 -or !($oldHelp | Select-String -SimpleMatch "dwarfs (v$oldVersion")) {
+                    throw "Installed fixture did not report DwarFS $oldVersion (exit ${LASTEXITCODE}): $($oldHelp | Out-String)"
+                }
+                Write-Host ($oldHelp | Select-String -SimpleMatch "dwarfs (v$oldVersion" | Select-Object -First 1)
             }
-            Write-Host ($oldHelp | Select-String -SimpleMatch "dwarfs (v$oldVersion" | Select-Object -First 1)
         } elseif ($phase -eq 'mounted') {
             Copy-Item -LiteralPath $bundledDwarfs -Destination $dwarfsPath -Force
             $restoreDwarfs = $false
@@ -165,7 +181,8 @@ try {
         $worker = [Diagnostics.Process]::Start($info)
         $stdout = $worker.StandardOutput.ReadToEndAsync()
         $stderr = $worker.StandardError.ReadToEndAsync()
-        if (!$worker.WaitForExit(300000)) { throw 'The standard-user Notepad++ test timed out.' }
+        $limit = if ($ReadinessBaselineCli) { 1200000 } else { 300000 }
+        if (!$worker.WaitForExit($limit)) { throw 'The standard-user Notepad++ test timed out.' }
         foreach ($task in @($stdout, $stderr)) {
             if ($task.Wait(3000)) { Write-Host ($task.GetAwaiter().GetResult()) }
         }

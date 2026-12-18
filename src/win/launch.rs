@@ -505,7 +505,13 @@ impl Waiter {
       )
     } == FALSE
     {
-      return Err(unsafe { GetLastError() });
+      let code = unsafe { GetLastError() };
+      if name == "App"
+        && let Some(path) = std::env::var_os("WIN_APPIMG_TEST_STARTUP_ERROR")
+      {
+        let _ = std::fs::write(path, code.to_string());
+      }
+      return Err(code);
     }
     let process = WinHandle(pi.hProcess);
     let thread = WinHandle(pi.hThread);
