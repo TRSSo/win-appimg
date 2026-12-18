@@ -95,7 +95,7 @@ try {
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $info.Environment.Clear()
-    foreach ($key in @('SystemRoot', 'SystemDrive', 'windir', 'ProgramFiles', 'ProgramFiles(x86)', 'COMPUTERNAME', 'OS')) {
+    foreach ($key in @('SystemRoot', 'SystemDrive', 'windir', 'ProgramFiles', 'ProgramFiles(x86)', 'COMPUTERNAME', 'OS', 'PATHEXT')) {
         $info.Environment[$key] = [Environment]::GetEnvironmentVariable($key)
     }
     $info.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
