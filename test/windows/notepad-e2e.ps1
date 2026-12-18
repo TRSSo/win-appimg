@@ -167,7 +167,7 @@ try {
         $worker = [Diagnostics.Process]::Start($info)
         $stdout = $worker.StandardOutput.ReadToEndAsync()
         $stderr = $worker.StandardError.ReadToEndAsync()
-        $timeoutMs = if ($WriteTempRepeat) { 2300000 } else { 300000 }
+        $timeoutMs = if ($WriteTempRepeat) { 3050000 } else { 300000 }
         if (!$worker.WaitForExit($timeoutMs)) { throw 'The standard-user Notepad++ test timed out.' }
         foreach ($task in @($stdout, $stderr)) {
             if ($task.Wait(3000)) { Write-Host ($task.GetAwaiter().GetResult()) }

@@ -167,7 +167,7 @@ if ($Phase -eq 'write-temp-repeat') {
     $relaunchFailed = 0
     $relaunches = 0
     try {
-        foreach ($trial in 1..30) {
+        foreach ($trial in 1..50) {
             $trialScratch = [IO.Directory]::CreateDirectory((Join-Path $scratch "trial-$trial")).FullName
             foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
                 [Environment]::SetEnvironmentVariable($key, $trialScratch)
@@ -207,7 +207,7 @@ if ($Phase -eq 'write-temp-repeat') {
     } finally {
         $rows.Add('## Repeated Notepad++ --write-temp acceptance (standard Windows account)')
         $rows.Add('')
-        $rows.Add("- Failed rounds: $failed / $done (planned: 30)")
+        $rows.Add("- Failed rounds: $failed / $done (planned: 50)")
         $rows.Add("- First launch/save failures: $firstFailed / $done")
         $rows.Add("- Relaunch failures: $relaunchFailed / $relaunches")
         $rows.Add('- See the job log for each failure message and any launch dialog.')
