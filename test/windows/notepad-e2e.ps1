@@ -8,15 +8,25 @@ if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'This test installs a driver and creates a temporary account; run it only on a GitHub-hosted Windows runner.'
 }
 $Cli = (Resolve-Path -LiteralPath $Cli).Path
-$assets = (Resolve-Path -LiteralPath $RuntimeAssets).Path
+$DependImage = (Resolve-Path -LiteralPath $DependImage).Path
 $work = [IO.Directory]::CreateDirectory((Join-Path $env:PUBLIC ('win-appimg-e2e-' + [guid]::NewGuid().ToString('N')))).FullName
 $account = $null
 $worker = $null
 $password = ConvertTo-SecureString ('Aa9!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
 try {
     $install = Join-Path $work 'depend'
-    $env:WIN_APPIMG_TEST_DEPEND_DEST = $install
-    cargo test --locked --release --all-features --test extract_depend -- --ignored
+    $release = Split-Path -Parent $Cli
+    $library = Join-Path $release 'libwin_appimg.rlib'
+    $deps = Join-Path $release 'deps'
+    $extractor = Join-Path $work 'extract_depend.exe'
+    if (!(Test-Path -LiteralPath $library -PathType Leaf)) {
+        throw "WinAppImg release library was not built: $library"
+    }
+    # Reuse the library and dependencies from the existing Windows release build.
+    & rustc --edition=2024 -C panic=abort --extern "win_appimg=$library" -L "dependency=$deps" `
+        -o $extractor (Join-Path $PSScriptRoot 'extract_depend.rs')
+    if ($LASTEXITCODE -ne 0) { throw "Could not compile the dependency extractor: $LASTEXITCODE" }
+    & $extractor $DependImage $install
     if ($LASTEXITCODE -ne 0) { throw "Could not extract the packaged dependency image: $LASTEXITCODE" }
 
     # Use the bundle's original installation script, not a separate MSI/copy recipe.
