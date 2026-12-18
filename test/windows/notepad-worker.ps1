@@ -110,6 +110,10 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
             if (!$appInfo.CommandLine.Contains($document, [StringComparison]::OrdinalIgnoreCase)) {
                 throw 'Notepad++ was not launched with the document on OverlayFS.'
             }
+            if ($Mode -eq 'external-write-temp' -and
+                $appInfo.ExecutablePath -ine (Join-Path $PSScriptRoot 'external-editor/notepad++.exe')) {
+                throw 'Expected to launch Notepad++ outside the mounted image.'
+            }
         }
         Assert-Document $document $Initial
         if ([NotepadProbe]::ReadAscii($editor) -cne $Initial -or [NotepadProbe]::Send($editor, 2269, 0) -ne $Wrap) {
@@ -153,7 +157,7 @@ $rows.Add('')
 $rows.Add('| Mode | First launch | Relaunch | Result |')
 $rows.Add('| --- | --- | --- | --- |')
 try {
-    $modes = if ($Phase -ne 'mounted') { @('fallback') } else { @('write', 'write-temp', 'write-memory') }
+    $modes = if ($Phase -ne 'mounted') { @('fallback') } else { @('write', 'write-temp', 'write-memory', 'external-write-temp') }
     foreach ($mode in $modes) {
         $name = if ($mode -eq 'fallback') { 'write' } else { $mode }
         $package = Join-Path $PSScriptRoot "$name.exe"
@@ -161,7 +165,8 @@ try {
         $before = (Get-FileHash -LiteralPath $package).Hash
         try {
             Write-Host "Testing --$mode"
-            Invoke-Editor $package $mode 'original' 0 -Save
+            $external = $mode -eq 'external-write-temp'
+            Invoke-Editor $package $mode 'original' 0 -Save:(!$external)
             if ($mode -eq 'write') {
                 Assert-Document (Join-Path $data 'probe.txt') 'original!'
                 Invoke-Editor $package $mode 'original!' 1
@@ -170,10 +175,12 @@ try {
                 if (Test-Path -LiteralPath $data) { throw 'Transient mode left a persistent data directory.' }
                 Invoke-Editor $package $mode 'original' 0
                 if (Test-Path -LiteralPath $data) { throw 'Transient relaunch left a persistent data directory.' }
-                $result = 'Original document and word wrap restored'
+                $result = if ($external) { 'External EXE reads the mounted document again' } else { 'Original document and word wrap restored' }
             }
             if ((Get-FileHash -LiteralPath $package).Hash -ne $before) { throw 'Single-file package changed.' }
-            $first = if ($mode -eq 'fallback') { 'Extracted, edited and saved without mounting' } else { 'Mounted, edited and saved' }
+            $first = if ($mode -eq 'fallback') { 'Extracted, edited and saved without mounting' }
+                elseif ($external) { 'External EXE reads the mounted document' }
+                else { 'Mounted, edited and saved' }
             $rows.Add("| $mode | $first | $result | Passed; cleaned up; EXE unchanged |")
         } catch {
             $rows.Add("| $mode | See CI log | Not verified | Failed |")
