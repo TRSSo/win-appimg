@@ -676,6 +676,11 @@ pub fn run(
     depend_wait(&waiter, dep)?
   }
 
+  // 仅诊断分支：等待挂载被判定就绪之后，对照立即启动和短暂等待。
+  if !depend.is_empty() && std::env::var_os("WIN_APPIMG_TEST_SETTLE").is_some() {
+    std::thread::sleep(std::time::Duration::from_millis(75));
+  }
+
   // 启动应用进程，并记录其完成键用于区分是应用还是依赖退出
   let app_index = {
     match waiter.spawn("App", app, console) {

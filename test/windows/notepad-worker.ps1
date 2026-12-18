@@ -167,16 +167,16 @@ if ($Phase -eq 'write-temp-repeat') {
     $relaunchFailed = 0
     $relaunches = 0
     try {
-        foreach ($trial in 1..50) {
+        foreach ($trial in 1..80) {
             $trialScratch = [IO.Directory]::CreateDirectory((Join-Path $scratch "trial-$trial")).FullName
             foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
                 [Environment]::SetEnvironmentVariable($key, $trialScratch)
             }
-            $arm = if ($trial % 2 -eq 0) { 'explicit' } else { 'implicit' }
-            if ($arm -eq 'explicit') {
-                $env:WIN_APPIMG_TEST_EXPLICIT_EXE = '1'
+            $arm = if ($trial % 2 -eq 0) { 'settle-75ms' } else { 'immediate' }
+            if ($arm -eq 'settle-75ms') {
+                $env:WIN_APPIMG_TEST_SETTLE = '1'
             } else {
-                Remove-Item Env:WIN_APPIMG_TEST_EXPLICIT_EXE -ErrorAction SilentlyContinue
+                Remove-Item Env:WIN_APPIMG_TEST_SETTLE -ErrorAction SilentlyContinue
             }
             $env:WIN_APPIMG_TEST_PAIR_ORDER = if ([math]::Floor(($trial - 1) / 2) % 2 -eq 0) { 'explicit' } else { 'implicit' }
             Write-Host "Trial ${trial}: ARM $arm"
@@ -220,7 +220,7 @@ if ($Phase -eq 'write-temp-repeat') {
     } finally {
         $rows.Add('## Repeated Notepad++ --write-temp acceptance (standard Windows account)')
         $rows.Add('')
-        $rows.Add("- Failed rounds: $failed / $done (planned: 50)")
+        $rows.Add("- Failed rounds: $failed / $done (planned: 80)")
         $rows.Add("- First launch/save failures: $firstFailed / $done")
         $rows.Add("- Relaunch failures: $relaunchFailed / $relaunches")
         $rows.Add('- See the job log for each failure message and any launch dialog.')
