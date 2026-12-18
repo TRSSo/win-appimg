@@ -69,27 +69,33 @@ try {
             return
         }
         $seen = @{}
-        Import-Csv -LiteralPath $csv | ForEach-Object {
-            $event = $_
-            if ($event.'Process Name' -eq 'write-temp.exe' -and $markers.ContainsKey($event.PID) -and
-                $event.Operation -in 'CreateFile', 'QueryOpen', 'Load Image', 'CreateFileMapping', 'Process Create') {
-                $parsed = [DateTime]::MinValue
-                if ([DateTime]::TryParse($event.'Time of Day', [Globalization.CultureInfo]::GetCultureInfo('en-US'),
-                        [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
-                    $delta = ($parsed.TimeOfDay - $markers[$event.PID]).TotalMilliseconds
-                    if ($delta -gt 43200000) { $delta -= 86400000 }
-                    if ($delta -lt -43200000) { $delta += 86400000 }
-                    if ($delta -ge -250 -and $delta -le 12 -and [int]$seen[$event.PID] -lt 100) {
-                        $leaf = [IO.Path]::GetFileName($event.Path)
-                        $scope = if ($event.Path -match '\\win-appimg-e2e-[0-9a-f]+\\packages\\scratch\\trial-\d+\\') { 'fixture' } else { 'outside-fixture' }
-                        # 不上传原始 ETL/PML/CSV，只输出应用文件名、状态及相对时间。
-                        if ($leaf -notmatch '^[A-Za-z0-9_+.-]{1,80}\.(?:exe|dll|manifest|config|txt)$') { $leaf = '<redacted>' }
-                        $status = if ($event.Result -match '^[A-Z0-9_ ()-]{1,60}$') { $event.Result } else { '<redacted>' }
-                        $seen[$event.PID] = 1 + [int]$seen[$event.PID]
-                        Write-Host ("PROC_TRACE pid={0} dt_ms={1:F3} {2} {3} {4} {5}" -f $event.PID, $delta, $event.Operation, $status, $scope, $leaf)
+        # Parse only rows for the failed launcher, not every CSV object on the runner.
+        $pidPattern = ($markers.Keys | ForEach-Object { [regex]::Escape($_) }) -join '|'
+        $linePattern = '^(?:"[^"]*"|[^,]*),"?(?i:write-temp[.]exe)"?,"?(?:' + $pidPattern + ')"?,'
+        $headings = @($header.TrimStart([char]0xfeff).Split(',') | ForEach-Object { $_.Trim('"') })
+        switch -Regex -File $csv {
+            $linePattern {
+                $event = ConvertFrom-Csv -InputObject $_ -Header $headings
+                if ($event.'Process Name' -eq 'write-temp.exe' -and $markers.ContainsKey($event.PID) -and
+                    $event.Operation -in 'CreateFile', 'QueryOpen', 'Load Image', 'CreateFileMapping', 'Process Create') {
+                    $parsed = [DateTime]::MinValue
+                    if ([DateTime]::TryParse($event.'Time of Day', [Globalization.CultureInfo]::GetCultureInfo('en-US'),
+                            [Globalization.DateTimeStyles]::None, [ref]$parsed)) {
+                        $delta = ($parsed.TimeOfDay - $markers[$event.PID]).TotalMilliseconds
+                        if ($delta -gt 43200000) { $delta -= 86400000 }
+                        if ($delta -lt -43200000) { $delta += 86400000 }
+                        if ($delta -ge -250 -and $delta -le 12 -and [int]$seen[$event.PID] -lt 100) {
+                            $leaf = [IO.Path]::GetFileName($event.Path)
+                            $scope = if ($event.Path -match '\\win-appimg-e2e-[0-9a-f]+\\packages\\scratch\\trial-\d+\\') { 'fixture' } else { 'outside-fixture' }
+                            # 不上传原始 ETL/PML/CSV，只输出应用文件名、状态及相对时间。
+                            if ($leaf -notmatch '^[A-Za-z0-9_+.-]{1,80}\.(?:exe|dll|manifest|config|txt)$') { $leaf = '<redacted>' }
+                            $status = if ($event.Result -match '^[A-Z0-9_ ()-]{1,60}$') { $event.Result } else { '<redacted>' }
+                            $seen[$event.PID] = 1 + [int]$seen[$event.PID]
+                            Write-Host ("PROC_TRACE pid={0} dt_ms={1:F3} {2} {3} {4} {5}" -f $event.PID, $delta, $event.Operation, $status, $scope, $leaf)
+                        }
                     }
                 }
-            }
+        }
         }
         foreach ($launcherPid in $markers.Keys) { Write-Host "PROC_TRACE pid=$launcherPid matched=$([int]$seen[$launcherPid])" }
     }
