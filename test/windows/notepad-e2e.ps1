@@ -179,6 +179,31 @@ try {
             $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
             if (!$vs) { throw 'MSVC is required for the bundled WinFsp passthrough control.' }
             $vc = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+            # Replay the documented early request window without changing the installed driver.
+            $stock = [IO.File]::ReadAllText($source).Replace([string][char]13, '')
+            $mountCall = '    Result = FspFileSystemSetMountPoint(Ptfs->FileSystem, MountPoint);'
+            $startCall = '    Result = FspFileSystemStartDispatcher(Ptfs->FileSystem, 0);'
+            if ([regex]::Matches($stock, [regex]::Escape($mountCall)).Count -ne 1 -or
+                [regex]::Matches($stock, [regex]::Escape($startCall)).Count -ne 1) {
+                throw 'Bundled WinFsp sample differs from the expected mount/dispatcher code.'
+            }
+            $startFirst = @'
+    if (GetEnvironmentVariableW(L"WIN_APPIMG_TEST_DISPATCH_FIRST", 0, 0))
+    {
+        Result = FspFileSystemStartDispatcher(Ptfs->FileSystem, 0);
+        if (!NT_SUCCESS(Result))
+            goto exit;
+    }
+
+'@
+            $startAfter = @'
+    Sleep(300);
+    Result = GetEnvironmentVariableW(L"WIN_APPIMG_TEST_DISPATCH_FIRST", 0, 0) ?
+        STATUS_SUCCESS : FspFileSystemStartDispatcher(Ptfs->FileSystem, 0);
+'@
+            $patched = $stock.Replace($startCall, $startAfter).Replace($mountCall, $startFirst + [char]10 + $mountCall)
+            $source = Join-Path $work 'passthrough-order.c'
+            [IO.File]::WriteAllText($source, $patched, [Text.UTF8Encoding]::new($false))
             $sample = Join-Path $packages 'passthrough.exe'
             $buildCmd = Join-Path $work 'build-passthrough.cmd'
             @(

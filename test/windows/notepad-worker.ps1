@@ -237,20 +237,21 @@ if ($Phase -eq 'write-temp-repeat') {
     $relaunches = 0
     $traceValidated = $false
     $windowed = $env:WIN_APPIMG_TEST_TRACE_WINDOW -eq '1'
-    $planned = if ($windowed) { 24 } else { 80 }
+    $planned = 8
     try {
         foreach ($trial in 1..$planned) {
             $trialScratch = [IO.Directory]::CreateDirectory((Join-Path $scratch "trial-$trial")).FullName
             foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
                 [Environment]::SetEnvironmentVariable($key, $trialScratch)
             }
-            $arm = if ($trial % 2 -eq 0) { 'winfsp-passthrough' } else { 'overlay-directory' }
+            $arm = if ($trial % 2 -eq 0) { 'dispatcher-first' } else { 'mount-first' }
             $env:WIN_APPIMG_TEST_NTFS_LOWER = '1'
             $env:WIN_APPIMG_TEST_PRE_EXEC_PROBE = '1'
-            if ($arm -eq 'winfsp-passthrough') {
-                $env:WIN_APPIMG_TEST_PASSTHROUGH = $env:WIN_APPIMG_TEST_PASSTHROUGH_BIN
+            $env:WIN_APPIMG_TEST_PASSTHROUGH = $env:WIN_APPIMG_TEST_PASSTHROUGH_BIN
+            if ($arm -eq 'dispatcher-first') {
+                $env:WIN_APPIMG_TEST_DISPATCH_FIRST = '1'
             } else {
-                Remove-Item Env:WIN_APPIMG_TEST_PASSTHROUGH -ErrorAction SilentlyContinue
+                Remove-Item Env:WIN_APPIMG_TEST_DISPATCH_FIRST -ErrorAction SilentlyContinue
             }
             $env:WIN_APPIMG_TEST_PAIR_ORDER = if ([math]::Floor(($trial - 1) / 2) % 2 -eq 0) { 'explicit' } else { 'implicit' }
             Write-Host "Trial ${trial}: ARM $arm"
