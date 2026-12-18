@@ -65,6 +65,9 @@ impl Launcher<'_> {
         Ok(Some(code)) => return code,
         Ok(None) => {}
         Err(err) => {
+          if let Some(path) = env::var_os("WIN_APPIMG_TEST_STARTUP_ERROR") {
+            let _ = fs::write(path, format!("launcher,{err:?}"));
+          }
           if !retry!(m!(LaunchErrorTitle), &err.to_string(), &format!("{err:?}")) {
             return u32::MAX;
           };
@@ -301,6 +304,9 @@ impl Launcher<'_> {
   /// 镜像校验失败直接返回 `ErrorKind::InvalidData`。
   /// 返回 `Ok(None)` 表示重启整个启动流程，`Ok(Some(退出码))` 表示按该码退出。
   fn error(&mut self, err: &LauncherError) -> Result<Option<u32>> {
+    if let Some(path) = env::var_os("WIN_APPIMG_TEST_STARTUP_ERROR") {
+      let _ = fs::write(path, format!("runtime,{},{}", err.code(), err));
+    }
     if !self.payload.image.hash(self.file)? {
       return Err(Error::new(ErrorKind::InvalidData, m!(DataVerifyFailed)));
     }

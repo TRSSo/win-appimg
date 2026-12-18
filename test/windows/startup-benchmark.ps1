@@ -17,6 +17,9 @@ function Measure-Startup([string] $Mode) {
     $trace = Join-Path $env:TEMP 'launch-phase.csv'
     if (Test-Path -LiteralPath $trace) { Remove-Item -LiteralPath $trace }
     $info.Environment['WIN_APPIMG_TEST_STARTUP_TRACE'] = $trace
+    $errorFile = Join-Path $env:TEMP 'launch-error.txt'
+    if (Test-Path -LiteralPath $errorFile) { Remove-Item -LiteralPath $errorFile }
+    $info.Environment['WIN_APPIMG_TEST_STARTUP_ERROR'] = $errorFile
     # Notepad++ needs writable settings even when its executable/image is read-only.
     $info.ArgumentList.Add("-settingsDir=$(Join-Path $settingsRoot $Mode)")
     $info.UseShellExecute = $false
@@ -32,6 +35,13 @@ function Measure-Startup([string] $Mode) {
         do {
             $window = [NotepadProbe]::FindReadyWindow('probe.txt', 'original')
             if ($window -ne [IntPtr]::Zero) { break }
+            if (Test-Path -LiteralPath $errorFile) {
+                $detail = Get-Content -LiteralPath $errorFile -Raw
+                if ($detail) {
+                    $partial = if (Test-Path -LiteralPath $trace) { (Get-Content -LiteralPath $trace) -join '; ' } else { 'none' }
+                    throw "Launcher reported ${detail}; phase trace: $partial"
+                }
+            }
             if ($launcher.HasExited) { throw "$Mode exited before the document was ready." }
             Start-Sleep -Milliseconds 10
         } while ($clock.ElapsedMilliseconds -lt 20000)
@@ -117,10 +127,23 @@ foreach ($mode in $arms) {
     $null = Measure-Startup $mode
 }
 $samples = [Collections.Generic.List[object]]::new()
+$failures = [Collections.Generic.List[object]]::new()
+$scratch = $env:TEMP
 for ($round = 0; $round -lt $repetitions; $round++) {
     for ($i = 0; $i -lt $arms.Count; $i++) {
         $mode = $arms[($i + $round) % $arms.Count]
-        $measurement = Measure-Startup $mode
+        $sessionTemp = [IO.Directory]::CreateDirectory((Join-Path $scratch ('upper-sample-{0:D3}' -f ($round * $arms.Count + $i)))).FullName
+        foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
+            [Environment]::SetEnvironmentVariable($key, $sessionTemp)
+        }
+        try {
+            $measurement = Measure-Startup $mode
+        } catch {
+            $failure = [pscustomobject]@{ mode = $mode; round = $round + 1; error = $_.Exception.Message }
+            $failures.Add($failure)
+            Write-Host ('PHASE_ERROR ' + ($failure | ConvertTo-Json -Compress))
+            continue
+        }
         $row = [ordered]@{ round = $round + 1; mode = $mode }
         foreach ($key in $measurement.Keys) {
             $row[$key] = if ($null -ne $measurement[$key]) { Format-Ms $measurement[$key] } else { '' }
@@ -138,12 +161,15 @@ $result.Add('| Mode | Phase | Median (ms) | P95 (ms) | Samples |')
 $result.Add('| --- | --- | ---: | ---: | ---: |')
 foreach ($mode in $arms) {
     $rows = @($samples | Where-Object mode -eq $mode)
-    if ($rows.Count -ne $repetitions) { throw "Missing $mode samples." }
+    if ($rows.Count -eq 0) { continue }
     foreach ($phase in 'startup_ms', 'pre_mount_ms', 'dwarfs_ms', 'memfs_ms', 'overlay_ms', 'app_create_ms', 'document_ms', 'handoff_ms') {
         $sorted = @($rows | ForEach-Object { [double]::Parse($_.$phase, [Globalization.CultureInfo]::InvariantCulture) } | Sort-Object)
-        $med = ($sorted[$repetitions / 2 - 1] + $sorted[$repetitions / 2]) / 2
-        $p95 = $sorted[[int][Math]::Ceiling($repetitions * .95) - 1]
-        $result.Add("| $mode | $phase | $(Format-Ms $med) | $(Format-Ms $p95) | $repetitions |")
+        $mid = [int][Math]::Floor($rows.Count / 2)
+        $med = if ($rows.Count % 2) { $sorted[$mid] } else { ($sorted[$mid - 1] + $sorted[$mid]) / 2 }
+        $p95 = $sorted[[int][Math]::Ceiling($rows.Count * .95) - 1]
+        $result.Add("| $mode | $phase | $(Format-Ms $med) | $(Format-Ms $p95) | $($rows.Count) |")
     }
 }
 $result | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'result.md') -Encoding utf8
+
+if ($failures.Count) { throw "$($failures.Count) launch attempts failed; see PHASE_ERROR rows. Timings include successful attempts only." }
