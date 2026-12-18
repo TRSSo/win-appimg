@@ -97,7 +97,9 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
         } else {
             $overlay = $children | Where-Object Name -eq 'ovlfs.exe' | Select-Object -First 1
             $memfs = $children | Where-Object Name -eq 'memfs-x64.exe' | Select-Object -First 1
-            if (!$overlay -or 'dwarfs.exe' -notin $children.Name -or [bool]$memfs -ne ($Mode -eq 'write-memory')) {
+            $expectedDwarfs = !$env:WIN_APPIMG_TEST_NTFS_LOWER
+            $hasDwarfs = 'dwarfs.exe' -in $children.Name
+            if (!$overlay -or $hasDwarfs -ne $expectedDwarfs -or [bool]$memfs -ne ($Mode -eq 'write-memory')) {
                 throw 'Expected DwarFS/OverlayFS/MemFS process topology not found; extraction does not count.'
             }
             if ($overlay.CommandLine -notmatch '(?:^|\s)-m\s+([A-Za-z0-9_-]+)(?:\s|$)') {
@@ -172,11 +174,11 @@ if ($Phase -eq 'write-temp-repeat') {
             foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
                 [Environment]::SetEnvironmentVariable($key, $trialScratch)
             }
-            $arm = if ($trial % 2 -eq 0) { 'settle-75ms' } else { 'immediate' }
-            if ($arm -eq 'settle-75ms') {
-                $env:WIN_APPIMG_TEST_SETTLE = '1'
+            $arm = if ($trial % 2 -eq 0) { 'ntfs-lower' } else { 'dwarfs-lower' }
+            if ($arm -eq 'ntfs-lower') {
+                $env:WIN_APPIMG_TEST_NTFS_LOWER = '1'
             } else {
-                Remove-Item Env:WIN_APPIMG_TEST_SETTLE -ErrorAction SilentlyContinue
+                Remove-Item Env:WIN_APPIMG_TEST_NTFS_LOWER -ErrorAction SilentlyContinue
             }
             $env:WIN_APPIMG_TEST_PAIR_ORDER = if ([math]::Floor(($trial - 1) / 2) % 2 -eq 0) { 'explicit' } else { 'implicit' }
             Write-Host "Trial ${trial}: ARM $arm"

@@ -207,23 +207,28 @@ impl Launcher<'_> {
     let dwarfs_path = self.tempdir.path().join(&dwarfs_path_name);
 
     self.depend.clear();
-    self.depend.push(Depend {
-      name: "DwarFS".to_string(),
-      target: dwarfs_path.clone(),
-      program: Program {
-        path: depend_path.dwarfs_path.to_string_lossy().to_string(),
-        args: vec![
-          self.path.to_string_lossy().to_string(),
-          dwarfs_path_name.clone(),
-          "-o".to_string(),
-          format!(
-            "case_insensitive,uid=-1,gid=-1,offset={},imagesize={}",
-            self.payload.image.offset, self.payload.image.length
-          ),
-        ],
-        workdir: workdir.clone(),
-      },
-    });
+    if std::env::var_os("WIN_APPIMG_TEST_NTFS_LOWER").is_some() {
+      // 同一镜像和 OverlayFS 上层，仅以本地解包目录替代 DwarFS 挂载。
+      self.payload.image.extract(self.path, self.file, &dwarfs_path)?;
+    } else {
+      self.depend.push(Depend {
+        name: "DwarFS".to_string(),
+        target: dwarfs_path.clone(),
+        program: Program {
+          path: depend_path.dwarfs_path.to_string_lossy().to_string(),
+          args: vec![
+            self.path.to_string_lossy().to_string(),
+            dwarfs_path_name.clone(),
+            "-o".to_string(),
+            format!(
+              "case_insensitive,uid=-1,gid=-1,offset={},imagesize={}",
+              self.payload.image.offset, self.payload.image.length
+            ),
+          ],
+          workdir: workdir.clone(),
+        },
+      });
+    }
 
     let path = match self.payload.exe_writable {
       WritableType::Save => {
