@@ -518,6 +518,17 @@ impl Waiter {
         CREATE_NO_WINDOW
       };
 
+    let overlay_log = (name == "App")
+      .then(|| std::env::var_os("WIN_APPIMG_TEST_OVERLAY_TRACE"))
+      .flatten();
+    let overlay_len = || {
+      overlay_log
+        .as_ref()
+        .and_then(|log| std::fs::metadata(log).ok())
+        .map(|info| info.len())
+    };
+    let before_spawn = overlay_len();
+
     if unsafe {
       CreateProcessW(
         app_name.as_ref().map_or(null(), |v| v.as_ptr()),
@@ -549,7 +560,10 @@ impl Waiter {
         let mut rows = format!("failure_pid={} at_ms={when}\n", std::process::id());
         if let Some(log) = std::env::var_os("WIN_APPIMG_TEST_OVERLAY_TRACE") {
           match std::fs::metadata(log) {
-            Ok(info) => rows.push_str(&format!("overlay_before_probes_bytes={}\n", info.len())),
+            Ok(info) => rows.push_str(&format!(
+              "overlay_before_spawn_bytes={}\noverlay_before_probes_bytes={}\n",
+              before_spawn.unwrap_or(0), info.len()
+            )),
             Err(err) => rows.push_str(&format!("overlay_trace_metadata_error={:?}\n", err.raw_os_error())),
           }
         }
@@ -591,6 +605,15 @@ impl Waiter {
         );
       }
       return Err(trace_failure("CreateProcessW", code));
+    }
+    if let (Some(end), Some(trace)) = (
+      overlay_len(),
+      std::env::var_os("WIN_APPIMG_TEST_LAUNCH_TRACE"),
+    ) {
+      let _ = std::fs::write(
+        std::path::PathBuf::from(trace).with_extension("ok.txt"),
+        format!("{} {}", before_spawn.unwrap_or(0), end),
+      );
     }
     let process = WinHandle(pi.hProcess);
     let thread = WinHandle(pi.hThread);

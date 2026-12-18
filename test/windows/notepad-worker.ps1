@@ -171,28 +171,39 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
     }
 }
 
-function Write-OverlayCreateTrace([string] $Path, [long] $Before) {
+function Write-OverlayCreateTrace([string] $Path, [long] $End, [long] $Start = 0) {
     if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { Write-Host 'OVL_TRACE missing'; return }
     $bytes = [IO.File]::ReadAllBytes($Path)
-    if ($Before -lt 0 -or $Before -gt $bytes.Length) { Write-Host "OVL_TRACE invalid_boundary bytes=$($bytes.Length)"; return }
+    if ($Start -lt 0 -or $End -lt $Start -or $End -gt $bytes.Length) {
+        Write-Host "OVL_TRACE invalid_boundary start=$Start end=$End size=$($bytes.Length)"
+        return
+    }
     $pending = @{}
     $matched = 0
-    foreach ($line in ([Text.Encoding]::UTF8.GetString($bytes, 0, [int]$Before) -split '\r?\n')) {
-        if ($line -match '\]:\s+(?:0x)?([0-9A-Fa-f]+):\s+>>Create\b.*?"([^"]+)"') {
+    $requests = 0
+    foreach ($line in ([Text.Encoding]::UTF8.GetString($bytes, [int]$Start, [int]($End - $Start)) -split '\r?\n')) {
+        if ($line -match '\]:\s+(?:0x)?([0-9A-Fa-f]+):\s+>>Create\b.*?"([^"]*)"') {
             $hint = $Matches[1]
-            $leaf = [IO.Path]::GetFileName($Matches[2])
-            if ($leaf -match '^[A-Za-z0-9_+.-]{1,80}\.(?:exe|dll|manifest|config|txt)$') { $pending[$hint] = $leaf }
+            $name = $Matches[2]
+            $leaf = [IO.Path]::GetFileName($name)
+            $kind = if ($name -in '', '\') { '<volume-root>' } elseif ($leaf -match '^[A-Za-z0-9_+.-]{1,80}\.(?:exe|dll|manifest|config|txt)$') { $leaf } else { '<other-path>' }
+            $access = if ($line -match 'DesiredAccess=([0-9A-Fa-f]+)') { $Matches[1] } else { '-' }
+            $pending[$hint] = "$kind access=$access"
+            $requests++
         } elseif ($line -match '\]:\s+(?:0x)?([0-9A-Fa-f]+):\s+<<Create\s+IoStatus=([0-9A-Fa-f]+)') {
             $hint = $Matches[1]
-            if ($pending.ContainsKey($hint)) {
-                Write-Host "OVL_TRACE leaf=$($pending[$hint]) status=$($Matches[2])"
-                $pending.Remove($hint)
-                $matched++
-                if ($matched -ge 80) { break }
-            }
+            $status = $Matches[2]
+            $target = if ($pending.ContainsKey($hint)) { $pending[$hint] } else { '<request-outside-window>' }
+            Write-Host "OVL_TRACE target=$target status=$status"
+            $pending.Remove($hint)
+            $matched++
+            if ($matched -ge 80) { break }
         }
     }
-    Write-Host "OVL_TRACE bytes=$Before matched=$matched"
+    foreach ($hint in ($pending.Keys | Select-Object -First 10)) {
+        Write-Host "OVL_TRACE target=$($pending[$hint]) status=<response-not-in-window>"
+    }
+    Write-Host "OVL_TRACE start=$Start end=$End requests=$requests responses=$matched"
 }
 
 if ($Phase -eq 'write-temp-repeat') {
@@ -242,8 +253,12 @@ if ($Phase -eq 'write-temp-repeat') {
                     $healthyLog = Get-Item -LiteralPath $env:WIN_APPIMG_TEST_OVERLAY_TRACE -ErrorAction SilentlyContinue
                     if ($healthyLog -and $healthyLog.Length -gt 0) {
                         Write-Host "OVL_TRACE healthy trial=$trial"
-                        Write-OverlayCreateTrace $healthyLog.FullName $healthyLog.Length
-                        $traceValidated = $true
+                        $okTrace = [IO.Path]::ChangeExtension($trace, 'ok.txt')
+                        if (Test-Path -LiteralPath $okTrace -PathType Leaf) {
+                            $ok = (Get-Content -LiteralPath $okTrace -Raw) -split ' '
+                            Write-OverlayCreateTrace $healthyLog.FullName ([long]$ok[1]) ([long]$ok[0])
+                            $traceValidated = $true
+                        }
                     }
                 }
                 Write-Host "Trial ${trial}: PASS"
@@ -266,8 +281,13 @@ if ($Phase -eq 'write-temp-repeat') {
                 if (Test-Path -LiteralPath $pairTrace -PathType Leaf) {
                     $pairText = (Get-Content -LiteralPath $pairTrace -Raw -Encoding utf8).Trim()
                     Write-Host "Trial ${trial}: PAIR_TRACE $pairText"
-                    if ($env:WIN_APPIMG_TEST_OVERLAY_TRACE -and $pairText -match 'overlay_before_probes_bytes=(\d+)') {
-                        Write-OverlayCreateTrace $env:WIN_APPIMG_TEST_OVERLAY_TRACE ([long]$Matches[1])
+                    if ($env:WIN_APPIMG_TEST_OVERLAY_TRACE -and $pairText -match 'overlay_before_spawn_bytes=(\d+)\s+overlay_before_probes_bytes=(\d+)') {
+                        $start = [long]$Matches[1]
+                        $end = [long]$Matches[2]
+                        Write-Host 'OVL_TRACE before CreateProcessW'
+                        Write-OverlayCreateTrace $env:WIN_APPIMG_TEST_OVERLAY_TRACE $start
+                        Write-Host 'OVL_TRACE during CreateProcessW'
+                        Write-OverlayCreateTrace $env:WIN_APPIMG_TEST_OVERLAY_TRACE $end $start
                     }
                 }
                 # 不能让残留的持久状态污染后续样本。
