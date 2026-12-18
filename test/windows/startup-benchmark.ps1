@@ -180,7 +180,8 @@ $phases = [ordered]@{
     app_to_document_ms = 'App to document'
 }
 $result.Add("| Mode | $($phases.Values -join ' | ') |")
-$result.Add("| --- | $(('---:' * $phases.Count) -join ' | ') |")
+$divider = $phases.Keys | ForEach-Object { '---:' }
+$result.Add("| --- | $($divider -join ' | ') |")
 foreach ($mode in $arms) {
     $rows = $samples | Where-Object mode -eq $mode
     $cells = foreach ($phase in $phases.Keys) {
@@ -190,6 +191,7 @@ foreach ($mode in $arms) {
         elseif ($sorted.Count -ne $repetitions) { throw "Missing $phase samples for $mode." }
         else { Format-Ms $sorted[[int][Math]::Floor($sorted.Count / 2)] }
     }
+    if ($cells.Count -ne $phases.Count) { throw "Unexpected number of phase columns for $mode." }
     $result.Add("| $mode | $($cells -join ' | ') |")
 }
 $result.Add('')
