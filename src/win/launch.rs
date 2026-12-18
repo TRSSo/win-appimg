@@ -547,6 +547,12 @@ impl Waiter {
           .unwrap_or_default()
           .as_millis();
         let mut rows = format!("failure_pid={} at_ms={when}\n", std::process::id());
+        if let Some(log) = std::env::var_os("WIN_APPIMG_TEST_OVERLAY_TRACE") {
+          match std::fs::metadata(log) {
+            Ok(info) => rows.push_str(&format!("overlay_before_probes_bytes={}\n", info.len())),
+            Err(err) => rows.push_str(&format!("overlay_trace_metadata_error={:?}\n", err.raw_os_error())),
+          }
+        }
         for explicit in [explicit_first, !explicit_first] {
           let mut command = cmd_wide(&program.path, &program.args);
           let mut probe: PROCESS_INFORMATION = Default::default();

@@ -287,19 +287,29 @@ impl Launcher<'_> {
     let ovlfs_path_name = tempname(6);
     let ovlfs_path = self.tempdir.path().join(&ovlfs_path_name);
 
+    let mut args = vec![
+      "-l".to_string(),
+      dwarfs_path_name,
+      "-u".to_string(),
+      path,
+      "-m".to_string(),
+      ovlfs_path_name,
+    ];
+    // 诊断分支：仅记录 WinFsp Create 请求与响应（1 << CreateKind）。
+    if let Some(log) = std::env::var_os("WIN_APPIMG_TEST_OVERLAY_TRACE") {
+      args.extend([
+        "-d".to_string(),
+        "2".to_string(),
+        "-D".to_string(),
+        log.to_string_lossy().into_owned(),
+      ]);
+    }
     self.depend.push(Depend {
       name: "OverlayFS".to_string(),
       target: ovlfs_path.clone(),
       program: Program {
         path: depend_path.ovlfs_path.to_string_lossy().to_string(),
-        args: vec![
-          "-l".to_string(),
-          dwarfs_path_name,
-          "-u".to_string(),
-          path,
-          "-m".to_string(),
-          ovlfs_path_name,
-        ],
+        args,
         workdir: workdir.clone(),
       },
     });

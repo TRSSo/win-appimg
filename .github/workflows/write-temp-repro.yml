@@ -18,6 +18,6 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
       - run: cargo build -r --all-features --message-format=json-render-diagnostics > "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
       - run: target/release/post_build
-      - name: Compare direct NTFS and OverlayFS without Procmon
+      - name: Compare OverlayFS Create tracing and untraced control
         timeout-minutes: 55
         run: ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -WriteTempRepeat
