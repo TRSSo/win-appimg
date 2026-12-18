@@ -12,6 +12,7 @@ use tempfile::tempdir;
 use win_appimg::{
   dwarfs_enc, include_lang,
   payload::{PayloadData, hash_file, show_length},
+  runtime_versions::{DWARFS_HASH, DWARFS_URL, OVLFS_HASH, OVLFS_URL, WINFSP_HASH, WINFSP_URL},
 };
 use zerompk::to_msgpack_vec;
 
@@ -20,22 +21,6 @@ include_lang!();
 #[cfg(feature = "mimalloc")]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
-/// WinFsp 安装包下载地址
-const WINFSP_URL: &str =
-  "https://github.com/winfsp/winfsp/releases/download/v2.2B4/winfsp-2.2.26215.msi";
-/// WinFsp 安装包 SHA256
-const WINFSP_HASH: &str = "2ecb5c89405488a95bbd8a01875e02c48534fd37bbdfd84488f7590464d65944";
-/// DwarFS 发布包下载地址
-const DWARFS_URL: &str =
-  "https://github.com/mhx/dwarfs/releases/download/v0.15.7/dwarfs-0.15.7-Windows-AMD64.7z";
-/// DwarFS 发布包 SHA256
-const DWARFS_HASH: &str = "42a22273df41026bf6eb6fd6001797213388430cae5a4b1b08dfaebacf5b1d61";
-/// OverlayFS 程序下载地址
-const OVLFS_URL: &str =
-  "https://github.com/TRSSo/WinFsp-OverlayFS/releases/download/v0.0.1/ovlfs-v0.0.1.exe";
-/// OverlayFS 程序 SHA256
-const OVLFS_HASH: &str = "f28564414566b46a7e1deedbcdb099a33c9131ec2d3972a14cbf8b7ce1a916cb";
 
 /// 安装 / 卸载脚本公共头部，切换到脚本所在目录并使用 UTF-8 代码页
 const CMD_HEAD: &str = r#"@echo off
@@ -412,25 +397,4 @@ fn handle_depend(
     output_path.display()
   );
   Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn hash_constants_are_64_hex_chars() {
-    for (url, hash) in [
-      (WINFSP_URL, WINFSP_HASH),
-      (DWARFS_URL, DWARFS_HASH),
-      (OVLFS_URL, OVLFS_HASH),
-    ] {
-      assert!(!url.is_empty(), "下载地址不能为空");
-      assert_eq!(hash.len(), 64, "SHA256 应为 64 个十六进制字符: {url}");
-      assert!(
-        hash.chars().all(|c| c.is_ascii_hexdigit()),
-        "SHA256 含非法字符: {hash}"
-      );
-    }
-  }
 }

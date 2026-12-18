@@ -1,6 +1,7 @@
 pub mod dwarfs;
 pub mod dwarfs_enc;
 pub mod payload;
+pub mod runtime_versions;
 #[cfg(windows)]
 pub mod win;
 
