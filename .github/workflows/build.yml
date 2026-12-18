@@ -6,6 +6,11 @@ on:
     tags: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      startup_benchmark:
+        description: Measure Windows application startup
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -54,7 +59,11 @@ jobs:
 
       - name: Test mounted and compatibility-mode packages as a standard user
         timeout-minutes: 9
-        run: ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
+        env:
+          STARTUP_BENCHMARK: ${{ inputs.startup_benchmark || startsWith(github.head_ref, 'perf/windows-startup-') }}
+        run: |
+          $bench = $env:STARTUP_BENCHMARK -eq 'true'
+          ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -StartupBenchmark:$bench
       - run: |
           Get-ChildItem -Path target/release/win-appimg-* | ForEach-Object {
             Move-Item -Path $_.FullName -Destination "$($_.BaseName)-windows-x64$($_.Extension)"

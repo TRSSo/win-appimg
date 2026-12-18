@@ -83,6 +83,30 @@ public static class NotepadProbe
         return result.ToInt64();
     }
 
+    public static uint WindowPid(IntPtr window)
+    {
+        GetWindowThreadProcessId(window, out uint pid);
+        return pid;
+    }
+
+    public static IntPtr FindReadyWindow(string document, string expected)
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, data) =>
+        {
+            var title = new StringBuilder(256);
+            if (!IsWindowVisible(window) || GetWindowText(window, title, title.Capacity) == 0 ||
+                title.ToString().IndexOf(document, StringComparison.OrdinalIgnoreCase) < 0)
+                return true;
+            IntPtr editor = FindEditor(window, expected.Length);
+            if (editor == IntPtr.Zero || ReadAscii(editor) != expected)
+                return true;
+            found = window;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     public static IntPtr FindEditor(IntPtr parent, int length)
     {
         IntPtr found = IntPtr.Zero;
