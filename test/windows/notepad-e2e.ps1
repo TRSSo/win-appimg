@@ -187,6 +187,44 @@ try {
                 [regex]::Matches($stock, [regex]::Escape($startCall)).Count -ne 1) {
                 throw 'Bundled WinFsp sample differs from the expected mount/dispatcher code.'
             }
+            $mountProbe = @'
+static volatile LONG TDispatcherReady = 0;
+
+static DWORD WINAPI TProbeMountedExe(LPVOID Context)
+{
+    PWSTR root = Context;
+    WCHAR path[32768];
+    if (FAILED(StringCchPrintfW(path, ARRAYSIZE(path), L"%s\\notepad++.exe", root)))
+        return 1;
+    const LONG at_open = InterlockedCompareExchange(&TDispatcherReady, 0, 0);
+    const ULONGLONG began = GetTickCount64();
+    const HANDLE file = CreateFileW(path, FILE_EXECUTE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        0, OPEN_EXISTING, 0, 0);
+    const DWORD status = INVALID_HANDLE_VALUE == file ? GetLastError() : ERROR_SUCCESS;
+    const ULONGLONG elapsed = GetTickCount64() - began;
+    const LONG at_return = InterlockedCompareExchange(&TDispatcherReady, 0, 0);
+    if (INVALID_HANDLE_VALUE != file)
+        CloseHandle(file);
+    WCHAR out[32768];
+    DWORD len = GetEnvironmentVariableW(L"WIN_APPIMG_TEST_ORDER_LOG", out, ARRAYSIZE(out));
+    if (len > 0 && len < ARRAYSIZE(out))
+    {
+        HANDLE log = CreateFileW(out, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, 0, 0);
+        if (INVALID_HANDLE_VALUE != log)
+        {
+            char buf[160];
+            DWORD written;
+            if (SUCCEEDED(StringCchPrintfA(buf, ARRAYSIZE(buf),
+                "open_win32=%lu ready_at_open=%ld ready_at_return=%ld elapsed_ms=%llu\r\n",
+                status, at_open, at_return, (unsigned long long)elapsed)))
+                WriteFile(log, buf, (DWORD)lstrlenA(buf), &written, 0);
+            CloseHandle(log);
+        }
+    }
+    return 0;
+}
+'@
             $startFirst = @'
     if (GetEnvironmentVariableW(L"WIN_APPIMG_TEST_DISPATCH_FIRST", 0, 0))
     {
@@ -197,11 +235,23 @@ try {
 
 '@
             $startAfter = @'
+    const BOOL dispatch_first = 0 != GetEnvironmentVariableW(L"WIN_APPIMG_TEST_DISPATCH_FIRST", 0, 0);
+    InterlockedExchange(&TDispatcherReady, dispatch_first);
+    HANDLE probe = CreateThread(0, 0, TProbeMountedExe, FspFileSystemMountPoint(Ptfs->FileSystem), 0, 0);
     Sleep(300);
-    Result = GetEnvironmentVariableW(L"WIN_APPIMG_TEST_DISPATCH_FIRST", 0, 0) ?
-        STATUS_SUCCESS : FspFileSystemStartDispatcher(Ptfs->FileSystem, 0);
+    Result = dispatch_first ? STATUS_SUCCESS : FspFileSystemStartDispatcher(Ptfs->FileSystem, 0);
+    if (NT_SUCCESS(Result))
+        InterlockedExchange(&TDispatcherReady, 1);
+    if (0 != probe)
+    {
+        if (NT_SUCCESS(Result))
+            WaitForSingleObject(probe, 2000);
+        CloseHandle(probe);
+    }
 '@
-            $patched = $stock.Replace($startCall, $startAfter).Replace($mountCall, $startFirst + [char]10 + $mountCall)
+            $entry = 'static NTSTATUS SvcStart('
+            if (!$stock.Contains($entry)) { throw 'Expected service entry was not found.' }
+            $patched = $stock.Replace($entry, $mountProbe + [char]10 + $entry).Replace($startCall, $startAfter).Replace($mountCall, $startFirst + [char]10 + $mountCall)
             $source = Join-Path $work 'passthrough-order.c'
             [IO.File]::WriteAllText($source, $patched, [Text.UTF8Encoding]::new($false))
             $sample = Join-Path $packages 'passthrough.exe'

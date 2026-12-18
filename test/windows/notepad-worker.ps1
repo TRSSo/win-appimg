@@ -258,10 +258,16 @@ if ($Phase -eq 'write-temp-repeat') {
             $trace = Join-Path $trialScratch 'launch-error.txt'
             $env:WIN_APPIMG_TEST_LAUNCH_TRACE = $trace
             $preExec = [IO.Path]::ChangeExtension($trace, 'pre-exec.txt')
+            $orderLog = Join-Path $trialScratch 'mount-order.log'
+            $env:WIN_APPIMG_TEST_ORDER_LOG = $orderLog
             $stage = 'first launch / save'
             $done++
             try {
                 Invoke-Editor $package 'write-temp' 'original' 0 -Save
+                if (Test-Path -LiteralPath $orderLog) {
+                    Write-Host "Trial ${trial}: ORDER_PROBE first $((Get-Content -LiteralPath $orderLog -Raw).Trim())"
+                    Remove-Item -LiteralPath $orderLog
+                }
                 if (Test-Path -LiteralPath $preExec) {
                     Write-Host "Trial ${trial}: PRE_EXEC first $(Get-Content -LiteralPath $preExec -Raw)"
                     Remove-Item -LiteralPath $preExec
@@ -273,6 +279,9 @@ if ($Phase -eq 'write-temp-repeat') {
                     Remove-Item -LiteralPath $env:WIN_APPIMG_TEST_OVERLAY_TRACE -ErrorAction Stop
                 }
                 Invoke-Editor $package 'write-temp' 'original' 0
+                if (Test-Path -LiteralPath $orderLog) {
+                    Write-Host "Trial ${trial}: ORDER_PROBE relaunch $((Get-Content -LiteralPath $orderLog -Raw).Trim())"
+                }
                 if (Test-Path -LiteralPath $preExec) {
                     Write-Host "Trial ${trial}: PRE_EXEC relaunch $(Get-Content -LiteralPath $preExec -Raw)"
                 }
