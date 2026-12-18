@@ -1,6 +1,8 @@
 use std::{
   fmt::Display,
-  path::PathBuf,
+  fs::OpenOptions,
+  os::windows::fs::OpenOptionsExt,
+  path::{Path, PathBuf},
   ptr::{null, null_mut},
   sync::{Arc, Mutex, OnceLock, Weak},
   time::Instant,
@@ -328,7 +330,7 @@ fn depend_wait(waiter: &Waiter, dep: &Depend) -> Result<(), LauncherError> {
       Err(ERROR_OPERATION_ABORTED) => return Err(LauncherError::Stopped),
       Err(code) => return Err(LauncherError::Win32(code)),
     }
-    // 文件夹存在，依赖启动成功（经过实测确定第一轮循环开始时文件夹不存在，所以写在结尾）
+    // 挂载点已可见，但 WinFsp 的分发器可能尚未开始处理文件请求。
     if dep.target.is_dir() {
       return Ok(());
     }
@@ -337,6 +339,27 @@ fn depend_wait(waiter: &Waiter, dep: &Depend) -> Result<(), LauncherError> {
     dep.name.clone(),
     dep.target.clone(),
   ))
+}
+
+const APP_READY_RETRIES: usize = 10;
+const FILE_EXECUTE_ACCESS: u32 = 0x20;
+
+/// 目录挂载可能先于分发器就绪。仅对 WinFsp 可能暂时取消的打开请求短暂重查。
+fn wait_for_app_ready(
+  mut open_error: impl FnMut() -> Option<i32>,
+  mut wait: impl FnMut() -> Result<(), LauncherError>,
+) -> Result<(), LauncherError> {
+  for _ in 0..APP_READY_RETRIES {
+    if open_error() != Some(ERROR_OPERATION_ABORTED as i32) {
+      // 保留 CreateProcessW 对缺文件、权限和隐式 .exe 扩展名等情况的原有处理。
+      return Ok(());
+    }
+    wait()?;
+  }
+  if open_error() == Some(ERROR_OPERATION_ABORTED as i32) {
+    return Err(LauncherError::AppStart(ERROR_OPERATION_ABORTED));
+  }
+  Ok(())
 }
 
 /// 多 Job 等待器，用于同时等待多个子进程组退出
@@ -583,6 +606,31 @@ pub fn run(
     depend_wait(&waiter, dep)?
   }
 
+  let app_path = Path::new(&app.path);
+  if depend
+    .last()
+    .is_some_and(|dep| app_path.starts_with(&dep.target))
+  {
+    wait_for_app_ready(
+      || {
+        OpenOptions::new()
+          .access_mode(FILE_EXECUTE_ACCESS)
+          .open(app_path)
+          .err()
+          .and_then(|err| err.raw_os_error())
+      },
+      || match waiter.wait_timeout(DEPEND_POLL_MS) {
+        Ok((child, _)) => Err(LauncherError::DependExited(
+          child.name.clone(),
+          child.exit_code().unwrap_or(u32::MAX),
+        )),
+        Err(WAIT_TIMEOUT) => Ok(()),
+        Err(ERROR_OPERATION_ABORTED) => Err(LauncherError::Stopped),
+        Err(code) => Err(LauncherError::Win32(code)),
+      },
+    )?;
+  }
+
   // 启动应用进程，并记录其完成键用于区分是应用还是依赖退出
   let app_index = {
     match waiter.spawn("App", app, console) {
@@ -742,6 +790,70 @@ mod tests {
       LauncherError::DependTimeout("dwarfs".to_string(), PathBuf::from("x")).code(),
       3
     );
+  }
+
+  #[test]
+  fn mounted_app_rechecks_a_cancelled_open_until_ready() {
+    let mut errors = [Some(ERROR_OPERATION_ABORTED as i32), None].into_iter();
+    let mut waits = 0;
+    let result = wait_for_app_ready(
+      || errors.next().expect("unexpected open"),
+      || {
+        waits += 1;
+        Ok(())
+      },
+    );
+    assert!(result.is_ok());
+    assert_eq!(waits, 1);
+  }
+
+  #[test]
+  fn mounted_app_does_not_wait_when_open_succeeds_or_fails_permanently() {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND};
+
+    for error in [
+      None,
+      Some(ERROR_FILE_NOT_FOUND as i32),
+      Some(ERROR_ACCESS_DENIED as i32),
+    ] {
+      assert!(wait_for_app_ready(|| error, || panic!("unexpected retry")).is_ok());
+    }
+  }
+
+  #[test]
+  fn mounted_app_returns_the_open_error_after_bounded_retries() {
+    let mut opens = 0;
+    let mut waits = 0;
+    let outcome = wait_for_app_ready(
+      || {
+        opens += 1;
+        Some(ERROR_OPERATION_ABORTED as i32)
+      },
+      || {
+        waits += 1;
+        Ok(())
+      },
+    );
+    assert!(matches!(
+      outcome,
+      Err(LauncherError::AppStart(ERROR_OPERATION_ABORTED))
+    ));
+    assert_eq!(waits, APP_READY_RETRIES);
+    assert_eq!(opens, APP_READY_RETRIES + 1);
+  }
+
+  #[test]
+  fn mounted_app_stops_waiting_when_interrupted() {
+    let mut opens = 0;
+    let outcome = wait_for_app_ready(
+      || {
+        opens += 1;
+        Some(ERROR_OPERATION_ABORTED as i32)
+      },
+      || Err(LauncherError::Stopped),
+    );
+    assert!(matches!(outcome, Err(LauncherError::Stopped)));
+    assert_eq!(opens, 1);
   }
 
   #[test]
