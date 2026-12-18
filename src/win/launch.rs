@@ -534,6 +534,52 @@ impl Waiter {
     } == FALSE
     {
       let code = unsafe { GetLastError() };
+      if name == "App"
+        && let (Some(trace), Some(order)) = (
+          std::env::var_os("WIN_APPIMG_TEST_LAUNCH_TRACE"),
+          std::env::var_os("WIN_APPIMG_TEST_PAIR_ORDER"),
+        )
+      {
+        let explicit_name = program.path.to_wide();
+        let explicit_first = order == "explicit";
+        let mut rows = String::new();
+        for explicit in [explicit_first, !explicit_first] {
+          let mut command = cmd_wide(&program.path, &program.args);
+          let mut probe: PROCESS_INFORMATION = Default::default();
+          let retry = unsafe {
+            CreateProcessW(
+              if explicit { explicit_name.as_ptr() } else { null() },
+              command.as_mut_ptr(),
+              null(),
+              null(),
+              FALSE,
+              flags,
+              null(),
+              workdir_w.as_ref().map_or(null(), |v| v.as_ptr()),
+              &si,
+              &mut probe,
+            )
+          };
+          if retry == FALSE {
+            let retry_error = unsafe { GetLastError() };
+            rows.push_str(&format!("explicit={explicit} error={retry_error}\n"));
+          } else {
+            // 创建时已挂起，不运行 Notepad++；立即清理探针进程。
+            let process = WinHandle(probe.hProcess);
+            let _thread = WinHandle(probe.hThread);
+            let stopped = unsafe { TerminateProcess(process.0, 0) } != FALSE;
+            let wait = unsafe { WaitForSingleObject(process.0, 1000) };
+            rows.push_str(&format!("explicit={explicit} created=true terminated={stopped} wait={wait}\n"));
+            if !stopped || wait != WAIT_OBJECT_0 {
+              break;
+            }
+          }
+        }
+        let _ = std::fs::write(
+          std::path::PathBuf::from(trace).with_extension("pair.txt"),
+          rows,
+        );
+      }
       return Err(trace_failure("CreateProcessW", code));
     }
     let process = WinHandle(pi.hProcess);

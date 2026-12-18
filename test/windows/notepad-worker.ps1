@@ -178,6 +178,7 @@ if ($Phase -eq 'write-temp-repeat') {
             } else {
                 Remove-Item Env:WIN_APPIMG_TEST_EXPLICIT_EXE -ErrorAction SilentlyContinue
             }
+            $env:WIN_APPIMG_TEST_PAIR_ORDER = if ([math]::Floor(($trial - 1) / 2) % 2 -eq 0) { 'explicit' } else { 'implicit' }
             Write-Host "Trial ${trial}: ARM $arm"
             $trace = Join-Path $trialScratch 'launch-error.txt'
             $env:WIN_APPIMG_TEST_LAUNCH_TRACE = $trace
@@ -206,6 +207,11 @@ if ($Phase -eq 'write-temp-repeat') {
                 if (Test-Path -LiteralPath $spawnTrace -PathType Leaf) {
                     $spawnText = (Get-Content -LiteralPath $spawnTrace -Raw -Encoding utf8).Trim()
                     Write-Host "Trial ${trial}: SPAWN_TRACE $spawnText"
+                }
+                $pairTrace = [IO.Path]::ChangeExtension($trace, 'pair.txt')
+                if (Test-Path -LiteralPath $pairTrace -PathType Leaf) {
+                    $pairText = (Get-Content -LiteralPath $pairTrace -Raw -Encoding utf8).Trim()
+                    Write-Host "Trial ${trial}: PAIR_TRACE $pairText"
                 }
                 # 不能让残留的持久状态污染后续样本。
                 if ((Test-Path -LiteralPath $data) -or (Get-FileHash -LiteralPath $package).Hash -ne $before) { throw }
