@@ -147,8 +147,10 @@ foreach ($mode in $arms) {
 }
 $samples = [Collections.Generic.List[object]]::new()
 for ($round = 0; $round -lt $repetitions; $round++) {
-    for ($i = 0; $i -lt $arms.Count; $i++) {
-        $mode = $arms[($i + $round) % $arms.Count]
+    $order = [string[]]$arms.Clone()
+    if ($round % 2 -ne 0) { [Array]::Reverse($order) }
+    for ($i = 0; $i -lt $order.Count; $i++) {
+        $mode = $order[($i + $round) % $order.Count]
         $measurement = Measure-Startup $mode
         $row = [ordered]@{ round = $round + 1; mode = $mode }
         foreach ($key in $measurement.Keys) {

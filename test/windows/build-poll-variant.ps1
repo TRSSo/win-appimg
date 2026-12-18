@@ -25,6 +25,10 @@ try {
         Copy-Item -LiteralPath (Join-Path $RawTools $file) -Destination $release
     }
     $dependDir = Split-Path -Parent $DependImage
+    $baselineLauncher = Join-Path $dependDir 'release/launcher.exe'
+    if ((Get-FileHash -LiteralPath (Join-Path $release 'launcher.exe')).Hash -eq (Get-FileHash -LiteralPath $baselineLauncher).Hash) {
+        throw 'The two launcher binaries unexpectedly match.'
+    }
     foreach ($file in 'winfsp.msi', 'dwarfs.7z', 'ovlfs.exe', 'depend.dwarfs') {
         Copy-Item -LiteralPath (Join-Path $dependDir $file) -Destination $target
     }
