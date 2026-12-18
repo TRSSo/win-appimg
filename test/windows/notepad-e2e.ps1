@@ -86,7 +86,10 @@ try {
             foreach ($interval in 100, 10) {
                 $pack = if ($interval -eq 100) { $Cli } else { $variantCli }
                 $name = if ($interval -eq 100) { $mode } else { "$mode-10ms" }
-                & $pack $benchmarkImage (Join-Path $packages "benchmark-$name.exe") @modeArgs -- 'notepad++.exe' '-multiInst' '-nosession' '{}\probe.txt'
+                $packArgs = @($benchmarkImage, (Join-Path $packages "benchmark-$name.exe"))
+                if ($modeArgs) { $packArgs += $modeArgs }
+                $packArgs += @('--', 'notepad++.exe', '-multiInst', '-nosession', '{}\probe.txt')
+                & $pack @packArgs
                 if ($LASTEXITCODE -ne 0) { throw "Could not build $name benchmark package: $LASTEXITCODE" }
             }
         }
