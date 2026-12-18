@@ -172,6 +172,8 @@ if ($Phase -eq 'write-temp-repeat') {
             foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
                 [Environment]::SetEnvironmentVariable($key, $trialScratch)
             }
+            $trace = Join-Path $trialScratch 'launch-error.txt'
+            $env:WIN_APPIMG_TEST_LAUNCH_TRACE = $trace
             $stage = 'first launch / save'
             $done++
             try {
@@ -187,6 +189,12 @@ if ($Phase -eq 'write-temp-repeat') {
                 $failed++
                 if ($stage -eq 'relaunch') { $relaunchFailed++ } else { $firstFailed++ }
                 Write-Host "Trial ${trial}: FAIL ($stage): $($_.Exception.Message)"
+                if (Test-Path -LiteralPath $trace -PathType Leaf) {
+                    $errorText = (Get-Content -LiteralPath $trace -Raw -Encoding utf8).Trim()
+                    Write-Host "Trial ${trial}: LAUNCH_TRACE $errorText"
+                } else {
+                    Write-Host "Trial ${trial}: LAUNCH_TRACE not written"
+                }
                 # 不能让残留的持久状态污染后续样本。
                 if ((Test-Path -LiteralPath $data) -or (Get-FileHash -LiteralPath $package).Hash -ne $before) { throw }
             }

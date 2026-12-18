@@ -301,6 +301,10 @@ impl Launcher<'_> {
   /// 镜像校验失败直接返回 `ErrorKind::InvalidData`。
   /// 返回 `Ok(None)` 表示重启整个启动流程，`Ok(Some(退出码))` 表示按该码退出。
   fn error(&mut self, err: &LauncherError) -> Result<Option<u32>> {
+    // 仅用于诊断分支：在校验镜像和显示弹窗之前保留原始错误。
+    if let Some(path) = std::env::var_os("WIN_APPIMG_TEST_LAUNCH_TRACE") {
+      let _ = std::fs::write(path, format!("{err:?}\n{err}\n"));
+    }
     if !self.payload.image.hash(self.file)? {
       return Err(Error::new(ErrorKind::InvalidData, m!(DataVerifyFailed)));
     }

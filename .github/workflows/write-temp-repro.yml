@@ -6,6 +6,11 @@ permissions:
   contents: read
 jobs:
   repeat:
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    name: Repeat write-temp (${{ matrix.replica }})
     runs-on: windows-latest
     timeout-minutes: 53
     steps:
