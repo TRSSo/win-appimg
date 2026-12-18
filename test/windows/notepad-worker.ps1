@@ -1,0 +1,138 @@
+[CmdletBinding()]
+param([Parameter(Mandatory)] [string] $ExpectedSid)
+$ErrorActionPreference = 'Stop'
+$rows = [Collections.Generic.List[string]]::new()
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+if ($identity.User.Value -ne $ExpectedSid -or $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Worker is not running under the expected standard account.'
+}
+Add-Type -Path (Join-Path $PSScriptRoot 'NotepadProbe.cs')
+
+function Assert-Document([string] $File, [string] $Expected) {
+    $utf8 = [Text.UTF8Encoding]::new($true)
+    $expectedBytes = [byte[]]($utf8.GetPreamble() + $utf8.GetBytes($Expected))
+    if ([Convert]::ToHexString([IO.File]::ReadAllBytes($File)) -cne [Convert]::ToHexString($expectedBytes)) {
+        throw "Unexpected document bytes: $File"
+    }
+}
+
+function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [int] $Wrap, [switch] $Save) {
+    $launcher = Start-Process -FilePath $Package -PassThru
+    $app = $null
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(40)
+        $children = @()
+        $editor = [IntPtr]::Zero
+        do {
+            if ($launcher.HasExited) { throw "Launcher exited during startup: $($launcher.ExitCode)" }
+            $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id)")
+            $appInfo = $children | Where-Object Name -eq 'notepad++.exe' | Select-Object -First 1
+            if ($appInfo -and !$app) { $app = Get-Process -Id $appInfo.ProcessId }
+            if ($app) {
+                $app.Refresh()
+                if ($app.HasExited) { throw 'Notepad++ exited during startup.' }
+                $main = $app.MainWindowHandle
+                if ($main -ne [IntPtr]::Zero -and $app.MainWindowTitle -like '*probe.txt*') {
+                    $editor = [NotepadProbe]::FindEditor($main, $Initial.Length)
+                    if ($editor -ne [IntPtr]::Zero) { break }
+                }
+            }
+            Start-Sleep -Milliseconds 150
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if ($editor -eq [IntPtr]::Zero) {
+            $names = $children.Name -join ', '
+            throw "Notepad++ did not open probe.txt. Launcher children: $names"
+        }
+        $overlay = $children | Where-Object Name -eq 'ovlfs.exe' | Select-Object -First 1
+        $memfs = $children | Where-Object Name -eq 'memfs-x64.exe' | Select-Object -First 1
+        if (!$overlay -or 'dwarfs.exe' -notin $children.Name -or [bool]$memfs -ne ($Mode -eq 'write-memory')) {
+            throw 'Expected DwarFS/OverlayFS/MemFS process topology not found; extraction does not count.'
+        }
+        if ($overlay.CommandLine -notmatch '(?:^|\s)-m\s+([A-Za-z0-9_-]+)(?:\s|$)') {
+            throw 'Could not identify OverlayFS mount point from its command line.'
+        }
+        $mountName = $Matches[1]
+        $roots = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Force | ForEach-Object {
+            $mount = Join-Path $_.FullName $mountName
+            if ([IO.File]::Exists((Join-Path $mount 'probe.txt'))) { $mount }
+        })
+        if ($roots.Count -ne 1) { throw "Expected exactly one test mount, found $($roots.Count)." }
+        $mount = $roots[0]
+        $sessionDir = Split-Path -Parent $mount
+        $document = Join-Path $mount 'probe.txt'
+        if (!([IO.File]::GetAttributes($mount) -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'The app root is not a mounted directory.'
+        }
+        if (!$appInfo.CommandLine.Contains($document, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Notepad++ was not launched with the document on OverlayFS.'
+        }
+        Assert-Document $document $Initial
+        if ([NotepadProbe]::ReadAscii($editor) -cne $Initial -or [NotepadProbe]::Send($editor, 2269, 0) -ne $Wrap) {
+            throw 'Notepad++ did not open the expected document and word-wrap setting.'
+        }
+        if ($Save) {
+            $null = [NotepadProbe]::Send($main, 0x111, 44022)  # View > Word Wrap
+            if ([NotepadProbe]::Send($editor, 2269, 0) -ne 1) { throw 'Could not enable word wrap.' }
+            $null = [NotepadProbe]::Send($editor, 2318, 0)    # SCI_DOCUMENTEND
+            $null = [NotepadProbe]::Send($editor, 0x102, 33)  # WM_CHAR (!)
+            if ([NotepadProbe]::ReadAscii($editor) -cne "$Initial!") { throw 'Notepad++ did not edit the document.' }
+            $null = [NotepadProbe]::Send($main, 0x111, 41006) # File > Save
+            Assert-Document $document "$Initial!"
+        }
+        if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) {
+            throw 'Notepad++ did not close normally.'
+        }
+        if (!$launcher.WaitForExit(15000) -or $launcher.ExitCode -ne 0) {
+            throw 'The WinAppImg launcher did not close normally.'
+        }
+        if ((Test-Path -LiteralPath $sessionDir) -or (Test-Path -LiteralPath $mount)) {
+            throw "Launcher left its temporary directory or mount behind: $sessionDir"
+        }
+        foreach ($process in $children) {
+            if (Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue) {
+                throw "Launcher left $($process.Name) running."
+            }
+        }
+    } finally {
+        if (!$launcher.HasExited) {
+            $launcher.Kill($true)
+            $null = $launcher.WaitForExit(10000)
+        }
+        if ($app) { $app.Dispose() }
+        $launcher.Dispose()
+    }
+}
+
+$rows.Add('## WinAppImg: Notepad++ single-file acceptance (standard Windows account)')
+$rows.Add('')
+$rows.Add('| Mode | First launch | Relaunch | Result |')
+$rows.Add('| --- | --- | --- | --- |')
+try {
+    foreach ($mode in 'write', 'write-temp', 'write-memory') {
+        $package = Join-Path $PSScriptRoot "$mode.exe"
+        $data = [IO.Path]::ChangeExtension($package, 'data')
+        $before = (Get-FileHash -LiteralPath $package).Hash
+        try {
+            Write-Host "Testing --$mode"
+            Invoke-Editor $package $mode 'original' 0 -Save
+            if ($mode -eq 'write') {
+                Assert-Document (Join-Path $data 'probe.txt') 'original!'
+                Invoke-Editor $package $mode 'original!' 1
+                $result = 'Document and word wrap retained'
+            } else {
+                if (Test-Path -LiteralPath $data) { throw 'Transient mode left a persistent data directory.' }
+                Invoke-Editor $package $mode 'original' 0
+                if (Test-Path -LiteralPath $data) { throw 'Transient relaunch left a persistent data directory.' }
+                $result = 'Original document and word wrap restored'
+            }
+            if ((Get-FileHash -LiteralPath $package).Hash -ne $before) { throw 'Single-file package changed.' }
+            $rows.Add("| $mode | Mounted, edited and saved | $result | Passed; cleaned up; EXE unchanged |")
+        } catch {
+            $rows.Add("| $mode | See CI log | Not verified | Failed |")
+            throw
+        }
+    }
+} finally {
+    $rows | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'result.md') -Encoding utf8
+}

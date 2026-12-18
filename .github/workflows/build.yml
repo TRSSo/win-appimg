@@ -49,6 +49,10 @@ jobs:
           if-no-files-found: error
 
       - run: target/release/post_build
+
+      - name: Test Notepad++ single-file packages as a standard user
+        timeout-minutes: 9
+        run: ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -RuntimeAssets target
       - run: |
           Get-ChildItem -Path target/release/win-appimg-* | ForEach-Object {
             Move-Item -Path $_.FullName -Destination "$($_.BaseName)-windows-x64$($_.Extension)"
