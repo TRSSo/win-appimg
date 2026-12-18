@@ -18,6 +18,22 @@ try {
         throw 'The launcher readiness loop changed; refresh the 100 ms / 10 ms experiment.'
     }
     [IO.File]::WriteAllText($launch, $original.Replace($baseline, $experiment))
+    # The experimental launcher reports only failures; successful launches incur no trace writes.
+    $launcher = Join-Path $source 'src/win/launcher.rs'
+    $launcherSource = [IO.File]::ReadAllText($launcher)
+    $arm = '      Err(err) => self.error(&err),'
+    if ([regex]::Matches($launcherSource, [regex]::Escape($arm)).Count -ne 1) {
+        throw 'The launcher error arm changed; refresh the experiment diagnostics.'
+    }
+    $trace = @'
+      Err(err) => {
+        if let Some(path) = env::var_os("WIN_APPIMG_BENCH_LAUNCH_ERROR") {
+          let _ = fs::write(path, format!("{err:?}"));
+        }
+        self.error(&err)
+      }
+'@
+    [IO.File]::WriteAllText($launcher, $launcherSource.Replace($arm, $trace))
     & cargo build --manifest-path (Join-Path $source 'Cargo.toml') --release --locked --all-features --bin launcher --target-dir $target | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Could not build the short-poll launcher: $LASTEXITCODE" }
     $release = Join-Path $target 'release'
