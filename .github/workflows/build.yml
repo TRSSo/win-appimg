@@ -52,7 +52,7 @@ jobs:
 
       - run: target/release/post_build
 
-      - name: Test Notepad++ single-file packages as a standard user
+      - name: Test mounted and compatibility-mode packages as a standard user
         timeout-minutes: 9
         run: ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
       - run: |

@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)] [string] $ExpectedSid)
+param(
+    [Parameter(Mandatory)] [string] $ExpectedSid,
+    [Parameter(Mandatory)] [ValidateSet('fallback', 'mounted')] [string] $Phase
+)
 $ErrorActionPreference = 'Stop'
 $rows = [Collections.Generic.List[string]]::new()
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -20,12 +23,21 @@ function Assert-Document([string] $File, [string] $Expected) {
 function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [int] $Wrap, [switch] $Save) {
     $launcher = Start-Process -FilePath $Package -PassThru
     $app = $null
+    $declinedInstall = $false
+    $acceptedCompat = $false
     try {
         $deadline = [DateTime]::UtcNow.AddSeconds(40)
         $children = @()
         $editor = [IntPtr]::Zero
         do {
             if ($launcher.HasExited) { throw "Launcher exited during startup: $($launcher.ExitCode)" }
+            if ($Mode -eq 'fallback' -and !$acceptedCompat) {
+                if (!$declinedInstall) {
+                    $declinedInstall = [NotepadProbe]::TryChooseDialog($launcher.Id, 'Install dependency', '依赖安装提示', 2)
+                } else {
+                    $acceptedCompat = [NotepadProbe]::TryChooseDialog($launcher.Id, 'Compatibility mode', '兼容模式提示', 1)
+                }
+            }
             $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id)")
             $appInfo = $children | Where-Object Name -eq 'notepad++.exe' | Select-Object -First 1
             if ($appInfo -and !$app) {
@@ -46,30 +58,45 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
         } while ([DateTime]::UtcNow -lt $deadline)
         if ($editor -eq [IntPtr]::Zero) {
             $names = $children.Name -join ', '
-            throw "Notepad++ did not open probe.txt. Launcher children: $names"
+            throw "Notepad++ did not open probe.txt (install declined: $declinedInstall; compatibility accepted: $acceptedCompat). Launcher children: $names"
         }
-        $overlay = $children | Where-Object Name -eq 'ovlfs.exe' | Select-Object -First 1
-        $memfs = $children | Where-Object Name -eq 'memfs-x64.exe' | Select-Object -First 1
-        if (!$overlay -or 'dwarfs.exe' -notin $children.Name -or [bool]$memfs -ne ($Mode -eq 'write-memory')) {
-            throw 'Expected DwarFS/OverlayFS/MemFS process topology not found; extraction does not count.'
-        }
-        if ($overlay.CommandLine -notmatch '(?:^|\s)-m\s+([A-Za-z0-9_-]+)(?:\s|$)') {
-            throw 'Could not identify OverlayFS mount point from its command line.'
-        }
-        $mountName = $Matches[1]
-        $roots = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Force | ForEach-Object {
-            $mount = Join-Path $_.FullName $mountName
-            if ([IO.File]::Exists((Join-Path $mount 'probe.txt'))) { $mount }
-        })
-        if ($roots.Count -ne 1) { throw "Expected exactly one test mount, found $($roots.Count)." }
-        $mount = $roots[0]
-        $sessionDir = Split-Path -Parent $mount
-        $document = Join-Path $mount 'probe.txt'
-        if (!([IO.File]::GetAttributes($mount) -band [IO.FileAttributes]::ReparsePoint)) {
-            throw 'The app root is not a mounted directory.'
-        }
-        if (!$appInfo.CommandLine.Contains($document, [StringComparison]::OrdinalIgnoreCase)) {
-            throw 'Notepad++ was not launched with the document on OverlayFS.'
+        if ($Mode -eq 'fallback') {
+            if (!$declinedInstall -or !$acceptedCompat -or
+                ($children.Name | Where-Object { $_ -in 'dwarfs.exe', 'ovlfs.exe', 'memfs-x64.exe' })) {
+                throw 'Expected real compatibility dialogs and no mount helper processes.'
+            }
+            $mount = Split-Path -Parent $appInfo.ExecutablePath
+            $sessionDir = Split-Path -Parent $mount
+            $document = Join-Path $mount 'probe.txt'
+            if ((Split-Path -Parent $sessionDir) -ine $env:TEMP -or
+                ([IO.File]::GetAttributes($mount) -band [IO.FileAttributes]::ReparsePoint) -or
+                !$appInfo.CommandLine.Contains($document, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Compatibility mode did not run the document from a plain temporary directory.'
+            }
+        } else {
+            $overlay = $children | Where-Object Name -eq 'ovlfs.exe' | Select-Object -First 1
+            $memfs = $children | Where-Object Name -eq 'memfs-x64.exe' | Select-Object -First 1
+            if (!$overlay -or 'dwarfs.exe' -notin $children.Name -or [bool]$memfs -ne ($Mode -eq 'write-memory')) {
+                throw 'Expected DwarFS/OverlayFS/MemFS process topology not found; extraction does not count.'
+            }
+            if ($overlay.CommandLine -notmatch '(?:^|\s)-m\s+([A-Za-z0-9_-]+)(?:\s|$)') {
+                throw 'Could not identify OverlayFS mount point from its command line.'
+            }
+            $mountName = $Matches[1]
+            $roots = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Force | ForEach-Object {
+                $mount = Join-Path $_.FullName $mountName
+                if ([IO.File]::Exists((Join-Path $mount 'probe.txt'))) { $mount }
+            })
+            if ($roots.Count -ne 1) { throw "Expected exactly one test mount, found $($roots.Count)." }
+            $mount = $roots[0]
+            $sessionDir = Split-Path -Parent $mount
+            $document = Join-Path $mount 'probe.txt'
+            if (!([IO.File]::GetAttributes($mount) -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'The app root is not a mounted directory.'
+            }
+            if (!$appInfo.CommandLine.Contains($document, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Notepad++ was not launched with the document on OverlayFS.'
+            }
         }
         Assert-Document $document $Initial
         if ([NotepadProbe]::ReadAscii($editor) -cne $Initial -or [NotepadProbe]::Send($editor, 2269, 0) -ne $Wrap) {
@@ -108,13 +135,15 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
     }
 }
 
-$rows.Add('## WinAppImg: Notepad++ single-file acceptance (standard Windows account)')
+$rows.Add("## WinAppImg: Notepad++ acceptance ($Phase, standard Windows account)")
 $rows.Add('')
 $rows.Add('| Mode | First launch | Relaunch | Result |')
 $rows.Add('| --- | --- | --- | --- |')
 try {
-    foreach ($mode in 'write', 'write-temp', 'write-memory') {
-        $package = Join-Path $PSScriptRoot "$mode.exe"
+    $modes = if ($Phase -eq 'fallback') { @('fallback') } else { @('write', 'write-temp', 'write-memory') }
+    foreach ($mode in $modes) {
+        $name = if ($mode -eq 'fallback') { 'write' } else { $mode }
+        $package = Join-Path $PSScriptRoot "$name.exe"
         $data = [IO.Path]::ChangeExtension($package, 'data')
         $before = (Get-FileHash -LiteralPath $package).Hash
         try {
@@ -131,7 +160,8 @@ try {
                 $result = 'Original document and word wrap restored'
             }
             if ((Get-FileHash -LiteralPath $package).Hash -ne $before) { throw 'Single-file package changed.' }
-            $rows.Add("| $mode | Mounted, edited and saved | $result | Passed; cleaned up; EXE unchanged |")
+            $first = if ($mode -eq 'fallback') { 'Extracted, edited and saved without mounting' } else { 'Mounted, edited and saved' }
+            $rows.Add("| $mode | $first | $result | Passed; cleaned up; EXE unchanged |")
         } catch {
             $rows.Add("| $mode | See CI log | Not verified | Failed |")
             throw

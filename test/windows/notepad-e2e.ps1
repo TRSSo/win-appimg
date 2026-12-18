@@ -39,19 +39,6 @@ try {
     & $extractor $DependImage $install
     if ($LASTEXITCODE -ne 0) { throw "Could not extract the packaged dependency image: $LASTEXITCODE" }
 
-    # Use the bundle's original installation script, not a separate MSI/copy recipe.
-    Push-Location -LiteralPath $install
-    try {
-        & cmd.exe /d /v:on /c install.cmd
-        $installCode = $LASTEXITCODE
-        if ($installCode -ne 0) {
-            if (Test-Path -LiteralPath 'install.log') { Get-Content -LiteralPath 'install.log' -Tail 60 }
-            throw "Packaged install.cmd failed: $installCode"
-        }
-    } finally {
-        Pop-Location
-    }
-
     $fixture = Join-Path $work 'fixture'
     $zip = Join-Path $work 'notepad-plus-plus.zip'
     $uri = 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.x64.zip'
@@ -100,17 +87,41 @@ try {
         (Join-Path $packages 'notepad-worker.ps1'), '-ExpectedSid', $account.SID.Value) {
         $info.ArgumentList.Add($arg)
     }
-    $worker = [Diagnostics.Process]::Start($info)
-    $stdout = $worker.StandardOutput.ReadToEndAsync()
-    $stderr = $worker.StandardError.ReadToEndAsync()
-    if (!$worker.WaitForExit(300000)) { throw 'The standard-user Notepad++ test timed out.' }
-    foreach ($task in @($stdout, $stderr)) {
-        if ($task.Wait(3000)) { Write-Host ($task.GetAwaiter().GetResult()) }
-    }
     $report = Join-Path $packages 'result.md'
-    if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY }
-    if ($worker.ExitCode -ne 0) { throw "The standard-user Notepad++ test failed: $($worker.ExitCode)" }
-    if (!(Test-Path -LiteralPath $report)) { throw 'The standard-user worker did not write a result.' }
+    foreach ($phase in 'fallback', 'mounted') {
+        if ($phase -eq 'mounted') {
+            # Use the bundle's original installation script, not a separate MSI/copy recipe.
+            Push-Location -LiteralPath $install
+            try {
+                & cmd.exe /d /v:on /c install.cmd
+                $installCode = $LASTEXITCODE
+                if ($installCode -ne 0) {
+                    if (Test-Path -LiteralPath 'install.log') { Get-Content -LiteralPath 'install.log' -Tail 60 }
+                    throw "Packaged install.cmd failed: $installCode"
+                }
+            } finally {
+                Pop-Location
+            }
+        }
+        $info.ArgumentList.Add('-Phase')
+        $info.ArgumentList.Add($phase)
+        $worker = [Diagnostics.Process]::Start($info)
+        $stdout = $worker.StandardOutput.ReadToEndAsync()
+        $stderr = $worker.StandardError.ReadToEndAsync()
+        if (!$worker.WaitForExit(300000)) { throw 'The standard-user Notepad++ test timed out.' }
+        foreach ($task in @($stdout, $stderr)) {
+            if ($task.Wait(3000)) { Write-Host ($task.GetAwaiter().GetResult()) }
+        }
+        if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY }
+        if ($worker.ExitCode -ne 0) { throw "The standard-user Notepad++ test failed: $($worker.ExitCode)" }
+        if (!(Test-Path -LiteralPath $report)) { throw 'The standard-user worker did not write a result.' }
+        $worker.Dispose()
+        $worker = $null
+        $info.ArgumentList.RemoveAt($info.ArgumentList.Count - 1)
+        $info.ArgumentList.RemoveAt($info.ArgumentList.Count - 1)
+        Remove-Item -LiteralPath $report
+        Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ''
+    }
 } finally {
     if ($worker) {
         if (!$worker.HasExited) {
