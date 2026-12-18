@@ -8,7 +8,7 @@ use std::{
 };
 
 use sha256::try_digest;
-use tempfile::tempdir;
+use tempfile::{tempdir, tempdir_in};
 use win_appimg::{
   dwarfs_enc, include_lang,
   payload::{PayloadData, hash_file, show_length},
@@ -59,29 +59,48 @@ fn download_file(url: &str, path: &Path, hash: &str) -> Result<bool> {
     }
   }
 
+  // 同一文件系统内暂存，校验通过后才发布到缓存路径。
+  let scratch = tempdir_in(path.parent().unwrap_or_else(|| Path::new(".")))?;
+  let staged = scratch.path().join("download");
   println!("--> {}: {} {}", m!(DownloadFile), path.display(), url);
   match Command::new("curl")
-    .args(["-fLo", &path.to_string_lossy(), url])
+    .args([
+      "--fail",
+      "--location",
+      "--connect-timeout",
+      "15",
+      "--max-time",
+      "180",
+      "--retry",
+      "2",
+      "--retry-connrefused",
+      "--output",
+    ])
+    .arg(&staged)
+    .arg(url)
     .status()
   {
     Ok(s) if s.success() => {}
     Ok(s) => {
-      return Err(Error::new(
-        ErrorKind::ConnectionRefused,
-        m!(DownloadError, s),
-      ));
+      let kind = if s.code() == Some(28) {
+        ErrorKind::TimedOut
+      } else {
+        ErrorKind::Other
+      };
+      return Err(Error::new(kind, m!(DownloadError, s)));
     }
     Err(e) => {
       return Err(Error::new(e.kind(), m!(StartCurlError, e)));
     }
   }
 
-  if hash != try_digest(path)? {
+  if hash != try_digest(&staged)? {
     return Err(Error::new(
       ErrorKind::ConnectionAborted,
       m!(HashVerifyFailed),
     ));
   }
+  fs::rename(staged, path)?;
   Ok(false)
 }
 
@@ -397,4 +416,80 @@ fn handle_depend(
     output_path.display()
   );
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::{
+    io::{BufRead, BufReader},
+    net::TcpListener,
+    thread,
+    time::{Duration, Instant},
+  };
+
+  const HELLO_HASH: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
+  fn serve(replies: Vec<&'static str>) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/asset", listener.local_addr().unwrap());
+    let worker = thread::spawn(move || {
+      let deadline = Instant::now() + Duration::from_secs(10);
+      for reply in replies {
+        let mut stream = loop {
+          match listener.accept() {
+            Ok((stream, _)) => break stream,
+            Err(err) if err.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+              thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => panic!("未收到预期的下载请求: {err}"),
+          }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+          .set_read_timeout(Some(Duration::from_secs(3)))
+          .unwrap();
+        let mut reader = BufReader::new(&mut stream);
+        loop {
+          let mut line = String::new();
+          if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+            break;
+          }
+        }
+        stream.write_all(reply.as_bytes()).unwrap();
+      }
+    });
+    (url, worker)
+  }
+
+  #[test]
+  fn dependency_download_retries_transient_http_and_keeps_verified_cache() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("asset");
+    let (url, server) = serve(vec![
+      "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+      "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello",
+    ]);
+    assert!(!download_file(&url, &path, HELLO_HASH).unwrap());
+    server.join().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"hello");
+    assert!(download_file(&url, &path, HELLO_HASH).unwrap());
+  }
+
+  #[test]
+  fn dependency_download_does_not_publish_bad_hash() {
+    let root = tempdir().unwrap();
+    let path = root.path().join("asset");
+    let (url, server) = serve(vec![
+      "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\noops",
+    ]);
+    assert_eq!(
+      download_file(&url, &path, HELLO_HASH).unwrap_err().kind(),
+      ErrorKind::ConnectionAborted
+    );
+    server.join().unwrap();
+    assert!(!path.exists());
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+  }
 }
