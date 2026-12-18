@@ -15,15 +15,16 @@ $worker = $null
 $password = ConvertTo-SecureString ('Aa9!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
 try {
     $install = Join-Path $work 'depend'
-    $release = Split-Path -Parent $Cli
-    $library = Join-Path $release 'libwin_appimg.rlib'
-    $deps = Join-Path $release 'deps'
+    # Use an isolated library build instead of release/LTO artifacts from the Cargo cache.
+    # Only the helper uses these artifacts; the packages still use the release binaries.
+    $helperTarget = Join-Path $work 'rust'
+    & cargo build --locked --lib --no-default-features --target-dir $helperTarget
+    if ($LASTEXITCODE -ne 0) { throw "Could not build the library for the extractor: $LASTEXITCODE" }
+    $build = Join-Path $helperTarget 'debug'
+    $library = Join-Path $build 'libwin_appimg.rlib'
+    $deps = Join-Path $build 'deps'
     $extractor = Join-Path $work 'extract_depend.exe'
-    if (!(Test-Path -LiteralPath $library -PathType Leaf)) {
-        throw "WinAppImg release library was not built: $library"
-    }
-    # Reuse the library and dependencies from the existing Windows release build.
-    & rustc --edition=2024 -C panic=abort --extern "win_appimg=$library" -L "dependency=$deps" `
+    & rustc --edition=2024 --extern "win_appimg=$library" -L "dependency=$deps" `
         -o $extractor (Join-Path $PSScriptRoot 'extract_depend.rs')
     if ($LASTEXITCODE -ne 0) { throw "Could not compile the dependency extractor: $LASTEXITCODE" }
     & $extractor $DependImage $install
