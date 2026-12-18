@@ -195,6 +195,11 @@ if ($Phase -eq 'write-temp-repeat') {
                 } else {
                     Write-Host "Trial ${trial}: LAUNCH_TRACE not written"
                 }
+                $spawnTrace = [IO.Path]::ChangeExtension($trace, 'spawn.txt')
+                if (Test-Path -LiteralPath $spawnTrace -PathType Leaf) {
+                    $spawnText = (Get-Content -LiteralPath $spawnTrace -Raw -Encoding utf8).Trim()
+                    Write-Host "Trial ${trial}: SPAWN_TRACE $spawnText"
+                }
                 # 不能让残留的持久状态污染后续样本。
                 if ((Test-Path -LiteralPath $data) -or (Get-FileHash -LiteralPath $package).Hash -ne $before) { throw }
             }

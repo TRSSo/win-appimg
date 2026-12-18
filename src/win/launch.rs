@@ -436,12 +436,35 @@ impl Waiter {
   /// 因此中途失败不会留下游离进程。失败时返回 `GetLastError` 的返回值，
   /// 且不会把该进程加入 `childs`。
   pub fn spawn(&mut self, name: &str, program: &Program, console: bool) -> Result<(), WIN32_ERROR> {
+    let trace_failure = |api: &str, code: WIN32_ERROR| {
+      if name == "App"
+        && let Some(trace) = std::env::var_os("WIN_APPIMG_TEST_LAUNCH_TRACE")
+      {
+        let executable = std::path::Path::new(&program.path);
+        let immediate = std::fs::File::open(executable).map(drop);
+        let parent = executable.parent().map(|dir| std::fs::metadata(dir).map(|m| m.is_dir()));
+        let after_delay = if immediate.is_err() {
+          std::thread::sleep(std::time::Duration::from_millis(150));
+          Some(std::fs::File::open(executable).map(drop))
+        } else {
+          None
+        };
+        let _ = std::fs::write(
+          std::path::PathBuf::from(trace).with_extension("spawn.txt"),
+          format!(
+            "{api}: {code}\nexe={executable:?}\nopen_now={immediate:?}\nparent_is_dir={parent:?}\nopen_after_150ms={after_delay:?}\n"
+          ),
+        );
+      }
+      code
+    };
     #[cfg(debug_assertions)]
     println!("{name} {program:?}");
 
     let job = unsafe { CreateJobObjectW(null(), null()) };
     if job.is_null() {
-      return Err(unsafe { GetLastError() });
+      let code = unsafe { GetLastError() };
+      return Err(trace_failure("CreateJobObjectW", code));
     }
     let job = WinHandle(job);
 
@@ -461,7 +484,8 @@ impl Waiter {
       )
     } == FALSE
     {
-      return Err(unsafe { GetLastError() });
+      let code = unsafe { GetLastError() };
+      return Err(trace_failure("SetInformationJobObject(limits)", code));
     }
 
     let mut cmd_w = cmd_wide(&program.path, &program.args);
@@ -498,7 +522,8 @@ impl Waiter {
       )
     } == FALSE
     {
-      return Err(unsafe { GetLastError() });
+      let code = unsafe { GetLastError() };
+      return Err(trace_failure("CreateProcessW", code));
     }
     let process = WinHandle(pi.hProcess);
     let thread = WinHandle(pi.hThread);
@@ -509,18 +534,24 @@ impl Waiter {
         CompletionKey: self.childs.len() as _,
         CompletionPort: self.iocp.0,
       };
-      if AssignProcessToJobObject(job.0, pi.hProcess) == FALSE
-        || SetInformationJobObject(
-          job.0,
-          JobObjectAssociateCompletionPortInformation,
-          &port as *const _ as _,
-          size_of_val(&port) as u32,
-        ) == FALSE
-        || ResumeThread(pi.hThread) == u32::MAX
-      {
+      let failed_api = if AssignProcessToJobObject(job.0, pi.hProcess) == FALSE {
+        Some("AssignProcessToJobObject")
+      } else if SetInformationJobObject(
+        job.0,
+        JobObjectAssociateCompletionPortInformation,
+        &port as *const _ as _,
+        size_of_val(&port) as u32,
+      ) == FALSE {
+        Some("SetInformationJobObject(completion port)")
+      } else if ResumeThread(pi.hThread) == u32::MAX {
+        Some("ResumeThread")
+      } else {
+        None
+      };
+      if let Some(api) = failed_api {
         let code = GetLastError();
         TerminateProcess(pi.hProcess, 1);
-        return Err(code);
+        return Err(trace_failure(api, code));
       }
     }
     self.childs.push(Child {
