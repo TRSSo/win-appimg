@@ -172,6 +172,13 @@ if ($Phase -eq 'write-temp-repeat') {
             foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
                 [Environment]::SetEnvironmentVariable($key, $trialScratch)
             }
+            $arm = if ($trial % 2 -eq 0) { 'explicit' } else { 'implicit' }
+            if ($arm -eq 'explicit') {
+                $env:WIN_APPIMG_TEST_EXPLICIT_EXE = '1'
+            } else {
+                Remove-Item Env:WIN_APPIMG_TEST_EXPLICIT_EXE -ErrorAction SilentlyContinue
+            }
+            Write-Host "Trial ${trial}: ARM $arm"
             $trace = Join-Path $trialScratch 'launch-error.txt'
             $env:WIN_APPIMG_TEST_LAUNCH_TRACE = $trace
             $stage = 'first launch / save'

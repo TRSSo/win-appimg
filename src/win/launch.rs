@@ -436,12 +436,23 @@ impl Waiter {
   /// 因此中途失败不会留下游离进程。失败时返回 `GetLastError` 的返回值，
   /// 且不会把该进程加入 `childs`。
   pub fn spawn(&mut self, name: &str, program: &Program, console: bool) -> Result<(), WIN32_ERROR> {
+    let app_name = if name == "App" && std::env::var_os("WIN_APPIMG_TEST_EXPLICIT_EXE").is_some() {
+      Some(program.path.to_wide())
+    } else {
+      None
+    };
     let trace_failure = |api: &str, code: WIN32_ERROR| {
       if name == "App"
         && let Some(trace) = std::env::var_os("WIN_APPIMG_TEST_LAUNCH_TRACE")
       {
         let executable = std::path::Path::new(&program.path);
+        use std::os::windows::fs::OpenOptionsExt as _;
         let immediate = std::fs::File::open(executable).map(drop);
+        let execute_open = std::fs::OpenOptions::new()
+          .access_mode(0x20) // FILE_EXECUTE
+          .open(executable)
+          .map(drop);
+        let explicit = app_name.is_some();
         let parent = executable.parent().map(|dir| std::fs::metadata(dir).map(|m| m.is_dir()));
         let after_delay = if immediate.is_err() {
           std::thread::sleep(std::time::Duration::from_millis(150));
@@ -452,7 +463,7 @@ impl Waiter {
         let _ = std::fs::write(
           std::path::PathBuf::from(trace).with_extension("spawn.txt"),
           format!(
-            "{api}: {code}\nexe={executable:?}\nopen_now={immediate:?}\nparent_is_dir={parent:?}\nopen_after_150ms={after_delay:?}\n"
+            "{api}: {code}\nexe={executable:?}\nexplicit_application_name={explicit}\nopen_now={immediate:?}\nexecute_open={execute_open:?}\nparent_is_dir={parent:?}\nopen_after_150ms={after_delay:?}\n"
           ),
         );
       }
@@ -509,7 +520,7 @@ impl Waiter {
 
     if unsafe {
       CreateProcessW(
-        null(),
+        app_name.as_ref().map_or(null(), |v| v.as_ptr()),
         cmd_w.as_mut_ptr(),
         null(),
         null(),
