@@ -41,6 +41,7 @@ use windows_sys::{
 include_lang!();
 
 /// 启动器运行期间的错误
+#[derive(Debug)]
 pub enum LauncherError {
   /// Windows API 调用失败，保存 `GetLastError` 的返回值
   Win32(WIN32_ERROR),
