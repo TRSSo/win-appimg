@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)] [string] $DependImage,
     [Parameter(Mandatory)] [string] $CargoArtifacts,
     [switch] $StartupBenchmark,
-    [switch] $WriteTempRepeat
+    [switch] $WriteTempRepeat,
+    [scriptblock] $AroundRepeatWorker
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -164,6 +165,10 @@ try {
             $info.ArgumentList.Add('-OldVersion')
             $info.ArgumentList.Add($oldVersion)
         }
+        if ($phase -eq 'write-temp-repeat' -and $AroundRepeatWorker) {
+            $info.Environment['WIN_APPIMG_TEST_TRACE_WINDOW'] = '1'
+            & $AroundRepeatWorker 'start'
+        }
         $worker = [Diagnostics.Process]::Start($info)
         $stdout = $worker.StandardOutput.ReadToEndAsync()
         $stderr = $worker.StandardError.ReadToEndAsync()
@@ -172,6 +177,7 @@ try {
         foreach ($task in @($stdout, $stderr)) {
             if ($task.Wait(3000)) { Write-Host ($task.GetAwaiter().GetResult()) }
         }
+        if ($phase -eq 'write-temp-repeat' -and $AroundRepeatWorker) { & $AroundRepeatWorker 'stop' }
         if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY }
         if ($worker.ExitCode -ne 0) { throw "The standard-user Notepad++ test failed: $($worker.ExitCode)" }
         if (!(Test-Path -LiteralPath $report)) { throw 'The standard-user worker did not write a result.' }

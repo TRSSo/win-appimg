@@ -168,8 +168,10 @@ if ($Phase -eq 'write-temp-repeat') {
     $firstFailed = 0
     $relaunchFailed = 0
     $relaunches = 0
+    $windowed = $env:WIN_APPIMG_TEST_TRACE_WINDOW -eq '1'
+    $planned = if ($windowed) { 24 } else { 80 }
     try {
-        foreach ($trial in 1..80) {
+        foreach ($trial in 1..$planned) {
             $trialScratch = [IO.Directory]::CreateDirectory((Join-Path $scratch "trial-$trial")).FullName
             foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
                 [Environment]::SetEnvironmentVariable($key, $trialScratch)
@@ -217,12 +219,13 @@ if ($Phase -eq 'write-temp-repeat') {
                 }
                 # 不能让残留的持久状态污染后续样本。
                 if ((Test-Path -LiteralPath $data) -or (Get-FileHash -LiteralPath $package).Hash -ne $before) { throw }
+                if ($windowed -and (Test-Path -LiteralPath $pairTrace -PathType Leaf)) { break }
             }
         }
     } finally {
         $rows.Add('## Repeated Notepad++ --write-temp acceptance (standard Windows account)')
         $rows.Add('')
-        $rows.Add("- Failed rounds: $failed / $done (planned: 80)")
+        $rows.Add("- Failed rounds: $failed / $done (planned: $planned)")
         $rows.Add("- First launch/save failures: $firstFailed / $done")
         $rows.Add("- Relaunch failures: $relaunchFailed / $relaunches")
         $rows.Add('- See the job log for each failure message and any launch dialog.')

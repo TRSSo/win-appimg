@@ -11,7 +11,7 @@ $archive = Join-Path $work 'ProcessMonitor.zip'
 $pml = Join-Path $work 'capture.pml'
 $csv = Join-Path $work 'capture.csv'
 $log = Join-Path $work 'repeat.log'
-$monitor = $null
+$traceState = @{ Monitor = $null; Stopped = $false }
 $failure = $null
 try {
     Invoke-WebRequest -Uri 'https://download.sysinternals.com/files/ProcessMonitor.zip' -OutFile $archive -TimeoutSec 90
@@ -21,16 +21,22 @@ try {
     if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation(?:,|$)') {
         throw 'Process Monitor did not pass Microsoft Authenticode verification.'
     }
-    $monitor = Start-Process -FilePath $exe -ArgumentList "/AcceptEula /Quiet /Minimized /BackingFile `"$pml`"" -PassThru
-    $ready = Start-Process -FilePath $exe -ArgumentList '/AcceptEula /Quiet /WaitForIdle' -PassThru
-    if (!$ready.WaitForExit(20000) -or $ready.ExitCode -ne 0) { throw 'Process Monitor failed to start.' }
+    $aroundWorker = {
+        param($phase)
+        if ($phase -eq 'start') {
+            $traceState.Monitor = Start-Process -FilePath $exe -ArgumentList "/AcceptEula /Quiet /Minimized /BackingFile `"$pml`"" -PassThru
+            $ready = Start-Process -FilePath $exe -ArgumentList '/AcceptEula /Quiet /WaitForIdle' -PassThru
+            if (!$ready.WaitForExit(20000) -or $ready.ExitCode -ne 0) { throw 'Process Monitor failed to start.' }
+        } else {
+            $stop = Start-Process -FilePath $exe -ArgumentList '/Quiet /Terminate' -PassThru
+            if (!$stop.WaitForExit(20000) -or !$traceState.Monitor.WaitForExit(30000)) { throw 'Process Monitor failed to stop.' }
+            $traceState.Stopped = $true
+        }
+    }.GetNewClosure()
     try {
-        & "$PSScriptRoot/notepad-e2e.ps1" -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -WriteTempRepeat *> $log
+        & "$PSScriptRoot/notepad-e2e.ps1" -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -WriteTempRepeat -AroundRepeatWorker $aroundWorker *> $log
     } catch {
         $failure = $_
-    } finally {
-        $stop = Start-Process -FilePath $exe -ArgumentList '/Quiet /Terminate' -PassThru
-        if (!$stop.WaitForExit(20000) -or !$monitor.WaitForExit(30000)) { throw 'Process Monitor failed to stop.' }
     }
     if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Write-Host }
     $markers = @{}
@@ -38,12 +44,29 @@ try {
         $match = $line.Matches[0]
         $markers[$match.Groups[1].Value] = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$match.Groups[2].Value).LocalDateTime.TimeOfDay
     }
-    if ($markers.Count -eq 0) {
-        Write-Host 'PROC_TRACE no failed process creation to correlate'
+    if (!$traceState.Stopped) {
+        Write-Host 'PROC_TRACE worker capture did not complete'
     } else {
-        $convert = Start-Process -FilePath $exe -ArgumentList "/AcceptEula /Quiet /OpenLog `"$pml`" /SaveAs `"$csv`"" -PassThru
-        if (!$convert.WaitForExit(180000) -or !(Test-Path -LiteralPath $csv -PathType Leaf)) {
-            throw 'Process Monitor did not export the trace.'
+        $pmlBytes = (Get-Item -LiteralPath $pml).Length
+        Write-Host "PROC_TRACE pml_bytes=$pmlBytes failures=$($markers.Count)"
+        $convert = Start-Process -FilePath $exe -ArgumentList "/AcceptEula /Quiet /Minimized /NoConnect /OpenLog `"$pml`" /SaveAs `"$csv`"" -PassThru
+        if (!$convert.WaitForExit(300000)) {
+            $convert.Kill()
+            throw 'Process Monitor CSV export timed out after 300 seconds.'
+        }
+        if ($convert.ExitCode -ne 0 -or !(Test-Path -LiteralPath $csv -PathType Leaf)) {
+            throw "Process Monitor could not export capture (exit $($convert.ExitCode))."
+        }
+        $csvBytes = (Get-Item -LiteralPath $csv).Length
+        $header = Get-Content -LiteralPath $csv -TotalCount 1
+        if ($csvBytes -lt 100 -or $header -notmatch 'Time of Day.*Process Name.*PID.*Operation') {
+            throw 'Process Monitor CSV has no usable header or data.'
+        }
+        Write-Host "PROC_TRACE csv_bytes=$csvBytes"
+        if ($markers.Count -eq 0) {
+            Write-Host 'PROC_TRACE no failed process creation to correlate'
+            if ($failure) { throw $failure }
+            return
         }
         $seen = @{}
         Import-Csv -LiteralPath $csv | ForEach-Object {
@@ -72,9 +95,9 @@ try {
     }
     if ($failure) { throw $failure }
 } finally {
-    if ($monitor -and !$monitor.HasExited) {
+    if ($traceState.Monitor -and !$traceState.Monitor.HasExited) {
         $null = Start-Process -FilePath $exe -ArgumentList '/Quiet /Terminate' -PassThru
-        $null = $monitor.WaitForExit(30000)
+        $null = $traceState.Monitor.WaitForExit(30000)
     }
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
