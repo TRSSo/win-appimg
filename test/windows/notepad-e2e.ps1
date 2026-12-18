@@ -13,6 +13,9 @@ $DependImage = (Resolve-Path -LiteralPath $DependImage).Path
 $work = [IO.Directory]::CreateDirectory((Join-Path $env:PUBLIC ('win-appimg-e2e-' + [guid]::NewGuid().ToString('N')))).FullName
 $account = $null
 $worker = $null
+$dwarfsPath = $null
+$restoreDwarfs = $false
+$oldVersion = '0.15.9'
 $password = ConvertTo-SecureString ('Aa9!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
 try {
     $install = Join-Path $work 'depend'
@@ -39,6 +42,18 @@ try {
     & $extractor $DependImage $install
     if ($LASTEXITCODE -ne 0) { throw "Could not extract the packaged dependency image: $LASTEXITCODE" }
 
+    $oldArchive = Join-Path $work 'old-dwarfs.7z'
+    $oldDir = Join-Path $work 'old-dwarfs'
+    $oldUri = "https://github.com/mhx/dwarfs/releases/download/v$oldVersion/dwarfs-$oldVersion-Windows-AMD64.7z"
+    & curl.exe --fail --location --silent --show-error --retry 2 --retry-delay 1 --max-time 90 -o $oldArchive $oldUri
+    if ($LASTEXITCODE -ne 0) { throw "Old DwarFS download failed: $LASTEXITCODE" }
+    if ((Get-FileHash -LiteralPath $oldArchive).Hash -ne 'cc888ef55da9f8af5f4aa7c73243b23e8da8d8a1bd194dcc20f5d2aac6ae5ec1') {
+        throw 'Old DwarFS fixture SHA256 mismatch.'
+    }
+    & 7z e $oldArchive "-o$oldDir" -y '-ir!dwarfs.exe' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not extract the old DwarFS: $LASTEXITCODE" }
+    $oldDwarfs = Join-Path $oldDir 'dwarfs.exe'
+
     $fixture = Join-Path $work 'fixture'
     $zip = Join-Path $work 'notepad-plus-plus.zip'
     $uri = 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.x64.zip'
@@ -60,6 +75,8 @@ try {
     # The worker receives only the finished packages, not the build/source tree.
     Remove-Item -LiteralPath $fixture -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'notepad-worker.ps1'), (Join-Path $PSScriptRoot 'NotepadProbe.cs') -Destination $packages
+    $runtimeProbe = Join-Path $packages 'probe-runtime.exe'
+    Copy-Item -LiteralPath $extractor -Destination $runtimeProbe
     $scratch = [IO.Directory]::CreateDirectory((Join-Path $packages 'scratch')).FullName
     $account = New-LocalUser -Name ('appimg-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) -Password $password
     $users = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
@@ -88,8 +105,8 @@ try {
         $info.ArgumentList.Add($arg)
     }
     $report = Join-Path $packages 'result.md'
-    foreach ($phase in 'fallback', 'mounted') {
-        if ($phase -eq 'mounted') {
+    foreach ($phase in 'fallback', 'outdated', 'mounted') {
+        if ($phase -eq 'outdated') {
             # Use the bundle's original installation script, not a separate MSI/copy recipe.
             Push-Location -LiteralPath $install
             try {
@@ -102,9 +119,27 @@ try {
             } finally {
                 Pop-Location
             }
+            $dwarfsPath = & $extractor --runtime-path
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $dwarfsPath -PathType Leaf)) {
+                throw 'Could not identify the DwarFS installed by the original install.cmd.'
+            }
+            $bundledDwarfs = Join-Path $install 'dwarfs.exe'
+            if ((Get-FileHash -LiteralPath $dwarfsPath).Hash -ne (Get-FileHash -LiteralPath $bundledDwarfs).Hash) {
+                throw 'Installed DwarFS does not match the packaged binary.'
+            }
+            # Only alter the DwarFS binary installed by this test on the hosted runner.
+            $restoreDwarfs = $true
+            Copy-Item -LiteralPath $oldDwarfs -Destination $dwarfsPath -Force
+        } elseif ($phase -eq 'mounted') {
+            Copy-Item -LiteralPath $bundledDwarfs -Destination $dwarfsPath -Force
+            $restoreDwarfs = $false
         }
         $info.ArgumentList.Add('-Phase')
         $info.ArgumentList.Add($phase)
+        if ($phase -eq 'outdated') {
+            $info.ArgumentList.Add('-OldVersion')
+            $info.ArgumentList.Add($oldVersion)
+        }
         $worker = [Diagnostics.Process]::Start($info)
         $stdout = $worker.StandardOutput.ReadToEndAsync()
         $stderr = $worker.StandardError.ReadToEndAsync()
@@ -117,6 +152,10 @@ try {
         if (!(Test-Path -LiteralPath $report)) { throw 'The standard-user worker did not write a result.' }
         $worker.Dispose()
         $worker = $null
+        if ($phase -eq 'outdated') {
+            $info.ArgumentList.RemoveAt($info.ArgumentList.Count - 1)
+            $info.ArgumentList.RemoveAt($info.ArgumentList.Count - 1)
+        }
         $info.ArgumentList.RemoveAt($info.ArgumentList.Count - 1)
         $info.ArgumentList.RemoveAt($info.ArgumentList.Count - 1)
         Remove-Item -LiteralPath $report
@@ -130,6 +169,7 @@ try {
         }
         $worker.Dispose()
     }
+    if ($restoreDwarfs) { Copy-Item -LiteralPath $bundledDwarfs -Destination $dwarfsPath -Force }
     if ($account) { Remove-LocalUser -SID $account.SID }
     $password.Dispose()
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $ExpectedSid,
-    [Parameter(Mandatory)] [ValidateSet('fallback', 'mounted')] [string] $Phase
+    [Parameter(Mandatory)] [ValidateSet('fallback', 'outdated', 'mounted')] [string] $Phase,
+    [string] $OldVersion
 )
 $ErrorActionPreference = 'Stop'
 $rows = [Collections.Generic.List[string]]::new()
@@ -11,6 +12,10 @@ if ($identity.User.Value -ne $ExpectedSid -or $principal.IsInRole([Security.Prin
     throw 'Worker is not running under the expected standard account.'
 }
 Add-Type -Path (Join-Path $PSScriptRoot 'NotepadProbe.cs')
+if ($Phase -eq 'outdated') {
+    & (Join-Path $PSScriptRoot 'probe-runtime.exe') --check-outdated $OldVersion
+    if ($LASTEXITCODE -ne 0) { throw 'The launcher did not detect the installed old DwarFS version.' }
+}
 
 function Assert-Document([string] $File, [string] $Expected) {
     $utf8 = [Text.UTF8Encoding]::new($true)
@@ -140,7 +145,7 @@ $rows.Add('')
 $rows.Add('| Mode | First launch | Relaunch | Result |')
 $rows.Add('| --- | --- | --- | --- |')
 try {
-    $modes = if ($Phase -eq 'fallback') { @('fallback') } else { @('write', 'write-temp', 'write-memory') }
+    $modes = if ($Phase -ne 'mounted') { @('fallback') } else { @('write', 'write-temp', 'write-memory') }
     foreach ($mode in $modes) {
         $name = if ($mode -eq 'fallback') { 'write' } else { $mode }
         $package = Join-Path $PSScriptRoot "$name.exe"
