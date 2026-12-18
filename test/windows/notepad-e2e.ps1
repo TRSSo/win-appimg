@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Cli,
-    [Parameter(Mandatory)] [string] $DependImage
+    [Parameter(Mandatory)] [string] $DependImage,
+    [Parameter(Mandatory)] [string] $CargoArtifacts
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -15,34 +16,24 @@ $worker = $null
 $password = ConvertTo-SecureString ('Aa9!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
 try {
     $install = Join-Path $work 'depend'
-    # Use an isolated library build instead of release/LTO artifacts from the Cargo cache.
-    # Only the helper uses these artifacts; the packages still use the release binaries.
-    $helperTarget = Join-Path $work 'rust'
-    # Resource build dependencies are intentionally unused in this library-only build.
-    & cargo --config 'build.warnings="warn"' build --locked --lib --no-default-features --target-dir $helperTarget
-    if ($LASTEXITCODE -ne 0) { throw "Could not build the library for the extractor: $LASTEXITCODE" }
-    $build = Join-Path $helperTarget 'debug'
-    $library = Join-Path $build 'libwin_appimg.rlib'
-    $deps = Join-Path $build 'deps'
-    if (!(Test-Path -LiteralPath $library -PathType Leaf) -or !(Test-Path -LiteralPath $deps -PathType Container)) {
-        throw "The helper library or dependency directory was not produced: $library, $deps"
+    # Read Cargo's artifact paths instead of assuming a target/release/deps layout.
+    $messages = Get-Content -LiteralPath $CargoArtifacts | ForEach-Object { ConvertFrom-Json -InputObject $_ }
+    $artifacts = $messages | Where-Object reason -eq 'compiler-artifact'
+    $library = @($artifacts | Where-Object { $_.target.name -eq 'win_appimg' -and 'lib' -in $_.target.kind } |
+        ForEach-Object filenames | Where-Object { $_ -like '*.rlib' })
+    if ($library.Count -ne 1 -or !(Test-Path -LiteralPath $library[0] -PathType Leaf)) {
+        throw 'The release build did not report exactly one win_appimg Rust library.'
     }
+    $search = @(
+        $artifacts | ForEach-Object filenames | Where-Object { $_ -match '\.(rlib|rmeta|dll)$' } |
+            ForEach-Object { 'dependency=' + (Split-Path -Parent $_) }
+        $messages | Where-Object reason -eq 'build-script-executed' | ForEach-Object { $_.linked_paths }
+    ) | Sort-Object -Unique
+    $rustArgs = @('--edition=2024', '-C', 'panic=abort', '--extern', "win_appimg=$($library[0])")
+    foreach ($dir in $search) { $rustArgs += @('-L', $dir) }
     $extractor = Join-Path $work 'extract_depend.exe'
-    & rustc --edition=2024 --extern "win_appimg=$library" -L "dependency=$deps" `
-        -o $extractor (Join-Path $PSScriptRoot 'extract_depend.rs')
-    if ($LASTEXITCODE -ne 0) {
-        $rustcCode = $LASTEXITCODE
-        # Surface the exact missing transitive crate when direct linkage fails.
-        $oldLog = $env:RUSTC_LOG
-        try {
-            $env:RUSTC_LOG = 'rustc_metadata::locator=info'
-            & rustc --edition=2024 --emit=metadata --extern "win_appimg=$library" -L "dependency=$deps" `
-                -o (Join-Path $work 'extract_depend.rmeta') (Join-Path $PSScriptRoot 'extract_depend.rs')
-        } finally {
-            $env:RUSTC_LOG = $oldLog
-        }
-        throw "Could not compile the dependency extractor: $rustcCode"
-    }
+    & rustc @rustArgs -o $extractor (Join-Path $PSScriptRoot 'extract_depend.rs')
+    if ($LASTEXITCODE -ne 0) { throw "Could not compile the dependency extractor: $LASTEXITCODE" }
     & $extractor $DependImage $install
     if ($LASTEXITCODE -ne 0) { throw "Could not extract the packaged dependency image: $LASTEXITCODE" }
 

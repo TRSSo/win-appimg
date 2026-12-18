@@ -41,7 +41,7 @@ jobs:
             -D warnings
 
       - run: cargo test -r --all-features
-      - run: cargo build -r --all-features
+      - run: cargo build -r --all-features --message-format=json-render-diagnostics > "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
 
       - name: Upload Windows launcher.exe
         uses: actions/upload-artifact@v7
@@ -54,7 +54,7 @@ jobs:
 
       - name: Test Notepad++ single-file packages as a standard user
         timeout-minutes: 9
-        run: ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs
+        run: ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
       - run: |
           Get-ChildItem -Path target/release/win-appimg-* | ForEach-Object {
             Move-Item -Path $_.FullName -Destination "$($_.BaseName)-windows-x64$($_.Extension)"
