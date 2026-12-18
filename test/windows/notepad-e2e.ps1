@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)] [string] $Cli,
     [Parameter(Mandatory)] [string] $DependImage,
-    [Parameter(Mandatory)] [string] $CargoArtifacts
+    [Parameter(Mandatory)] [string] $CargoArtifacts,
+    [switch] $StartupBenchmark
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -72,7 +73,17 @@ try {
         & $Cli $fixture (Join-Path $packages "$mode.exe") "--$mode" -- 'notepad++.exe' '-multiInst' '-nosession' '{}\probe.txt'
         if ($LASTEXITCODE -ne 0) { throw "Could not build --$mode package: $LASTEXITCODE" }
     }
-    # The worker receives only the finished packages, not the build/source tree.
+    if ($StartupBenchmark) {
+        $direct = Join-Path $packages 'benchmark-direct'
+        Copy-Item -LiteralPath $fixture -Destination $direct -Recurse
+        & $Cli $fixture (Join-Path $packages 'benchmark-read-only.exe') -- 'notepad++.exe' '-multiInst' '-nosession' '{}\probe.txt'
+        if ($LASTEXITCODE -ne 0) { throw "Could not build read-only benchmark package: $LASTEXITCODE" }
+        foreach ($mode in 'write', 'write-temp', 'write-memory') {
+            Copy-Item -LiteralPath (Join-Path $packages "$mode.exe") -Destination (Join-Path $packages "benchmark-$mode.exe")
+        }
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'startup-benchmark.ps1') -Destination $packages
+    }
+    # The acceptance worker receives the finished packages; the benchmark also needs a direct NTFS control.
     Remove-Item -LiteralPath $fixture -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'notepad-worker.ps1'), (Join-Path $PSScriptRoot 'NotepadProbe.cs') -Destination $packages
     $runtimeProbe = Join-Path $packages 'probe-runtime.exe'
@@ -105,7 +116,9 @@ try {
         $info.ArgumentList.Add($arg)
     }
     $report = Join-Path $packages 'result.md'
-    foreach ($phase in 'fallback', 'outdated', 'mounted') {
+    $phases = @('fallback', 'outdated', 'mounted')
+    if ($StartupBenchmark) { $phases += 'benchmark' }
+    foreach ($phase in $phases) {
         if ($phase -eq 'outdated') {
             # Use the bundle's original installation script, not a separate MSI/copy recipe.
             Push-Location -LiteralPath $install
