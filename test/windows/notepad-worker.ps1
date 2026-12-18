@@ -58,7 +58,7 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
         } while ([DateTime]::UtcNow -lt $deadline)
         if ($editor -eq [IntPtr]::Zero) {
             $names = $children.Name -join ', '
-            throw "Notepad++ did not open probe.txt (install declined: $declinedInstall; compatibility accepted: $acceptedCompat). Launcher children: $names"
+            throw "Notepad++ did not open probe.txt (install declined: $declinedInstall; compatibility accepted: $acceptedCompat). Launcher children: $names. Visible launcher windows: $([NotepadProbe]::WindowTitles($launcher.Id))"
         }
         if ($Mode -eq 'fallback') {
             if (!$declinedInstall -or !$acceptedCompat -or
