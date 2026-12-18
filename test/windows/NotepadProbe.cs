@@ -16,6 +16,15 @@ public static class NotepadProbe
     private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wparam,
         IntPtr lparam, uint flags, uint timeout, out IntPtr result);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
+
+    public static void PostCommand(IntPtr window, int command)
+    {
+        if (!PostMessage(window, 0x111, new IntPtr(command), IntPtr.Zero))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not queue Notepad++ menu command " + command);
+    }
+
     private static bool TrySend(IntPtr window, uint message, int arg, uint timeout, out IntPtr result) =>
         SendMessageTimeout(window, message, new IntPtr(arg), IntPtr.Zero, 2, timeout, out result) != IntPtr.Zero;
 

@@ -80,12 +80,11 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
             $null = [NotepadProbe]::Send($main, 0x111, 41006) # File > Save
             Assert-Document $document "$Initial!"
         }
-        if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) {
-            throw 'Notepad++ did not close normally.'
-        }
-        if (!$launcher.WaitForExit(15000) -or $launcher.ExitCode -ne 0) {
-            throw 'The WinAppImg launcher did not close normally.'
-        }
+        [NotepadProbe]::PostCommand($main, 41011) # File > Exit
+        if (!$app.WaitForExit(15000)) { throw 'Notepad++ did not exit within 15 seconds.' }
+        if ($app.ExitCode -ne 0) { throw "Notepad++ exited with code $($app.ExitCode)." }
+        if (!$launcher.WaitForExit(15000)) { throw 'WinAppImg did not exit within 15 seconds.' }
+        if ($launcher.ExitCode -ne 0) { throw "WinAppImg exited with code $($launcher.ExitCode)." }
         if ((Test-Path -LiteralPath $sessionDir) -or (Test-Path -LiteralPath $mount)) {
             throw "Launcher left its temporary directory or mount behind: $sessionDir"
         }
