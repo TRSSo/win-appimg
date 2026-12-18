@@ -242,12 +242,13 @@ if ($Phase -eq 'write-temp-repeat') {
             foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
                 [Environment]::SetEnvironmentVariable($key, $trialScratch)
             }
-            $arm = if ($trial % 2 -eq 0) { 'pre-exec-sample' } else { 'directory-control' }
+            $arm = if ($trial % 2 -eq 0) { 'pre-exec-wait' } else { 'pre-exec-observe' }
             $env:WIN_APPIMG_TEST_NTFS_LOWER = '1'
-            if ($arm -eq 'pre-exec-sample') {
-                $env:WIN_APPIMG_TEST_PRE_EXEC_PROBE = '1'
+            $env:WIN_APPIMG_TEST_PRE_EXEC_PROBE = '1'
+            if ($arm -eq 'pre-exec-wait') {
+                $env:WIN_APPIMG_TEST_PRE_EXEC_WAIT = '1'
             } else {
-                Remove-Item Env:WIN_APPIMG_TEST_PRE_EXEC_PROBE -ErrorAction SilentlyContinue
+                Remove-Item Env:WIN_APPIMG_TEST_PRE_EXEC_WAIT -ErrorAction SilentlyContinue
             }
             $env:WIN_APPIMG_TEST_PAIR_ORDER = if ([math]::Floor(($trial - 1) / 2) % 2 -eq 0) { 'explicit' } else { 'implicit' }
             Write-Host "Trial ${trial}: ARM $arm"
@@ -295,19 +296,19 @@ if ($Phase -eq 'write-temp-repeat') {
                 if ($stage -eq 'relaunch') { $relaunchFailed++ } else { $firstFailed++ }
                 Write-Host "Trial ${trial}: FAIL ($stage): $($_.Exception.Message)"
                 if (Test-Path -LiteralPath $trace -PathType Leaf) {
-                    $errorText = (Get-Content -LiteralPath $trace -Raw -Encoding utf8).Trim()
+                    $errorText = ([string](Get-Content -LiteralPath $trace -Raw -Encoding utf8)).Trim()
                     Write-Host "Trial ${trial}: LAUNCH_TRACE $errorText"
                 } else {
                     Write-Host "Trial ${trial}: LAUNCH_TRACE not written"
                 }
                 $spawnTrace = [IO.Path]::ChangeExtension($trace, 'spawn.txt')
                 if (Test-Path -LiteralPath $spawnTrace -PathType Leaf) {
-                    $spawnText = (Get-Content -LiteralPath $spawnTrace -Raw -Encoding utf8).Trim()
+                    $spawnText = ([string](Get-Content -LiteralPath $spawnTrace -Raw -Encoding utf8)).Trim()
                     Write-Host "Trial ${trial}: SPAWN_TRACE $spawnText"
                 }
                 $pairTrace = [IO.Path]::ChangeExtension($trace, 'pair.txt')
                 if (Test-Path -LiteralPath $pairTrace -PathType Leaf) {
-                    $pairText = (Get-Content -LiteralPath $pairTrace -Raw -Encoding utf8).Trim()
+                    $pairText = ([string](Get-Content -LiteralPath $pairTrace -Raw -Encoding utf8)).Trim()
                     Write-Host "Trial ${trial}: PAIR_TRACE $pairText"
                     if ($env:WIN_APPIMG_TEST_OVERLAY_TRACE -and $pairText -match 'overlay_before_spawn_bytes=(\d+)\s+overlay_before_probes_bytes=(\d+)') {
                         $start = [long]$Matches[1]

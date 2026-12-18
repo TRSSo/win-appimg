@@ -534,23 +534,36 @@ impl Waiter {
     {
       use std::os::windows::fs::OpenOptionsExt;
       let start = std::time::Instant::now();
-      let outcome = std::fs::OpenOptions::new()
-        .access_mode(0x20) // FILE_EXECUTE
-        .open(&program.path)
-        .map(drop)
-        .map_err(|err| err.raw_os_error());
-      Some((outcome, start.elapsed().as_micros()))
+      let open = || {
+        std::fs::OpenOptions::new()
+          .access_mode(0x20) // FILE_EXECUTE
+          .open(&program.path)
+          .map(drop)
+          .map_err(|err| err.raw_os_error())
+      };
+      let first = open();
+      let mut outcome = first;
+      let mut retries = 0;
+      if std::env::var_os("WIN_APPIMG_TEST_PRE_EXEC_WAIT").is_some() {
+        while matches!(outcome, Err(Some(2 | 3 | 995))) && retries < 10 {
+          // 独立于既有挂载轮询：只对诊断组已观测到的瞬态失败重查。
+          std::thread::sleep(std::time::Duration::from_millis(10));
+          retries += 1;
+          outcome = open();
+        }
+      }
+      Some((first, outcome, retries, start.elapsed().as_micros()))
     } else {
       None
     };
     let record_exec_probe = |create_error: Option<u32>| {
-      if let (Some((outcome, elapsed)), Some(trace)) = (
+      if let (Some((first, outcome, retries, elapsed)), Some(trace)) = (
         exec_probe,
         std::env::var_os("WIN_APPIMG_TEST_LAUNCH_TRACE"),
       ) {
         let _ = std::fs::write(
           std::path::PathBuf::from(trace).with_extension("pre-exec.txt"),
-          format!("open={outcome:?} elapsed_us={elapsed} create_error={create_error:?}"),
+          format!("first={first:?} open={outcome:?} retries={retries} elapsed_us={elapsed} create_error={create_error:?}"),
         );
       }
     };
