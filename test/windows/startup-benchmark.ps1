@@ -32,7 +32,11 @@ function Measure-Startup([string] $Mode) {
             Start-Sleep -Milliseconds 10
         } while ($clock.ElapsedMilliseconds -lt 20000)
         $clock.Stop()
-        if ($window -eq [IntPtr]::Zero) { throw "$Mode did not load the document within 20 seconds." }
+        if ($window -eq [IntPtr]::Zero) {
+            $seen = @(Get-CimInstance Win32_Process -Filter "ProcessId = $($launcher.Id) OR ParentProcessId = $($launcher.Id)" |
+                ForEach-Object { "$($_.Name) [$([NotepadProbe]::WindowTitles($_.ProcessId))] $($_.CommandLine)" })
+            throw "$Mode did not load the document within 20 seconds. Processes and visible windows: $($seen -join '; ')"
+        }
         $readyMs = $clock.Elapsed.TotalMilliseconds
 
         # Validate the window/process and mount topology after stopping the timer.
@@ -82,7 +86,10 @@ function Measure-Startup([string] $Mode) {
 function Format-Ms([double] $Value) { $Value.ToString('F1', [Globalization.CultureInfo]::InvariantCulture) }
 
 # Prime each path once; then rotate arm order so no mode is always first or last.
-foreach ($mode in $arms) { $null = Measure-Startup $mode }
+foreach ($mode in $arms) {
+    Write-Host "Warming up $mode"
+    $null = Measure-Startup $mode
+}
 $samples = [Collections.Generic.List[object]]::new()
 for ($round = 0; $round -lt $repetitions; $round++) {
     for ($i = 0; $i -lt $arms.Count; $i++) {
