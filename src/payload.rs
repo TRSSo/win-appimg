@@ -1,7 +1,7 @@
 use std::{
   cmp::min,
   fs::File,
-  io::{Error, ErrorKind, Read, Result, Seek, SeekFrom},
+  io::{Error, ErrorKind, Read, Result, Seek, SeekFrom, Write, sink},
   path::Path,
   ptr::read_volatile,
 };
@@ -183,7 +183,15 @@ pub const DEFAULT_BUF_SIZE: usize = 1024 * 1024;
 ///
 /// 读取过程中提前遇到 EOF 时返回 `ErrorKind::UnexpectedEof`；
 /// `length` 为 0 时不读取任何数据，返回空输入的摘要。
-pub fn hash_read<R: Read>(mut reader: R, length: u64) -> Result<u64> {
+pub fn hash_read<R: Read>(reader: R, length: u64) -> Result<u64> {
+  copy_and_hash(reader, sink(), length)
+}
+
+/// 从 `reader` 向 `writer` 复制恰好 `length` 字节，同时计算这些字节的 xxh3 摘要。
+///
+/// 不读取范围以外的数据。提前到达 EOF 时返回 `ErrorKind::UnexpectedEof`，
+/// 其余读写错误原样返回，失败时目标可能已写入部分数据。
+pub fn copy_and_hash<R: Read, W: Write>(mut reader: R, mut writer: W, length: u64) -> Result<u64> {
   let mut hasher = Xxh3Default::new();
   // 缓冲区不超过待读取长度，避免为小数据也分配整个默认缓冲
   let mut buf = vec![0u8; min(DEFAULT_BUF_SIZE as u64, length) as usize];
@@ -200,6 +208,7 @@ pub fn hash_read<R: Read>(mut reader: R, length: u64) -> Result<u64> {
       ));
     }
 
+    writer.write_all(&buf[..n])?;
     hasher.update(&buf[..n]);
     remaining -= n as u64;
   }
@@ -388,6 +397,59 @@ mod tests {
       }
       last = Some((unit, value));
     }
+  }
+
+  #[test]
+  fn copy_and_hash_chunked_preserves_bytes_and_input_boundary() {
+    let input = b"abcdefghij";
+    let mut reader = Chunked {
+      data: input,
+      pos: 0,
+      chunk: 2,
+    };
+    let mut output = Vec::new();
+    let digest = copy_and_hash(&mut reader, &mut output, 7).unwrap();
+    // 按捕获的长度拷贝，即使文件增长也不能把追加内容写进载荷之后。
+    assert_eq!(reader.pos, 7);
+    assert_eq!(output, &input[..7]);
+    assert_eq!(digest, xxh3(&input[..7]));
+  }
+
+  #[test]
+  fn copy_and_hash_empty_length_does_not_consume_source() {
+    let mut reader = Cursor::new(b"remaining bytes");
+    let mut output = Vec::new();
+    assert_eq!(
+      copy_and_hash(&mut reader, &mut output, 0).unwrap(),
+      xxh3(b"")
+    );
+    assert_eq!(reader.position(), 0);
+    assert!(output.is_empty());
+  }
+
+  #[test]
+  fn copy_and_hash_truncated_input_returns_unexpected_eof() {
+    let mut output = Vec::new();
+    let err = copy_and_hash(&b"abc"[..], &mut output, 4).unwrap_err();
+    // 写入可能已开始，但调用者不会得到可用于发布载荷的摘要。
+    assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
+    assert_eq!(output, b"abc");
+  }
+
+  #[test]
+  fn copy_and_hash_write_error_returns_failure() {
+    struct RejectWrites;
+    impl Write for RejectWrites {
+      fn write(&mut self, _bytes: &[u8]) -> Result<usize> {
+        Err(ErrorKind::PermissionDenied.into())
+      }
+      fn flush(&mut self) -> Result<()> {
+        Ok(())
+      }
+    }
+    let err = copy_and_hash(&b"abc"[..], RejectWrites, 3).unwrap_err();
+    // 输出失败不应被误当成一次成功的复制。
+    assert_eq!(err.kind(), ErrorKind::PermissionDenied);
   }
 
   #[test]

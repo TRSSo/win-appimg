@@ -16,8 +16,8 @@ use editpe::{
 use win_appimg::{
   PathConvert, dwarfs_enc, include_lang,
   payload::{
-    LauncherPayload, Payload, PayloadData, WritableType, find_pe_offset, get_payload, hash_file,
-    show_length,
+    LauncherPayload, Payload, PayloadData, WritableType, copy_and_hash, find_pe_offset,
+    get_payload, show_length,
   },
 };
 use zerompk::to_msgpack_vec;
@@ -352,7 +352,7 @@ fn main() -> Result<()> {
     image: PayloadData {
       offset: launcher_length,
       length: source_file.metadata()?.len(),
-      hash: hash_file(&mut source_file)?,
+      hash: 0,
     },
 
     exe_path: exe_path.to_string_lossy().to_string(),
@@ -399,7 +399,12 @@ fn main() -> Result<()> {
     show_length(launcher_payload.image.length)
   );
   source_file.seek(SeekFrom::Start(0))?;
-  copy(&mut source_file, &mut output_file)?;
+  // 只记录实际追加到产物中的镜像字节，避免两次读取之间源文件变化造成摘要错配。
+  launcher_payload.image.hash = copy_and_hash(
+    &mut source_file,
+    &mut output_file,
+    launcher_payload.image.length,
+  )?;
 
   let payload_bytes = to_msgpack_vec(&launcher_payload)
     .map_err(|e| Error::new(ErrorKind::InvalidData, m!(InfoSerializeError, e)))?;
