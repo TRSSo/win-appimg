@@ -1,0 +1,18 @@
+name: Windows write-temp reproduction
+on:
+  push:
+    branches: [test/windows-write-temp-repro]
+permissions:
+  contents: read
+jobs:
+  repeat:
+    runs-on: windows-latest
+    timeout-minutes: 53
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - run: cargo build -r --all-features --message-format=json-render-diagnostics > "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
+      - run: target/release/post_build
+      - name: Repeat only write-temp as a standard user
+        timeout-minutes: 40
+        run: ./test/windows/notepad-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -WriteTempRepeat

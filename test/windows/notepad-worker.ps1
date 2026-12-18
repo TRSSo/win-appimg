@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $ExpectedSid,
-    [Parameter(Mandatory)] [ValidateSet('fallback', 'outdated', 'mounted', 'benchmark')] [string] $Phase,
+    [Parameter(Mandatory)] [ValidateSet('fallback', 'outdated', 'mounted', 'benchmark', 'write-temp-repeat')] [string] $Phase,
     [string] $OldVersion
 )
 $ErrorActionPreference = 'Stop'
@@ -154,6 +154,55 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
         if ($app) { $app.Dispose() }
         $launcher.Dispose()
     }
+}
+
+if ($Phase -eq 'write-temp-repeat') {
+    $package = Join-Path $PSScriptRoot 'write-temp.exe'
+    $data = [IO.Path]::ChangeExtension($package, 'data')
+    $before = (Get-FileHash -LiteralPath $package).Hash
+    $scratch = $env:TEMP
+    $failed = 0
+    $done = 0
+    $firstFailed = 0
+    $relaunchFailed = 0
+    $relaunches = 0
+    try {
+        foreach ($trial in 1..30) {
+            $trialScratch = [IO.Directory]::CreateDirectory((Join-Path $scratch "trial-$trial")).FullName
+            foreach ($key in 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') {
+                [Environment]::SetEnvironmentVariable($key, $trialScratch)
+            }
+            $stage = 'first launch / save'
+            $done++
+            try {
+                Invoke-Editor $package 'write-temp' 'original' 0 -Save
+                if (Test-Path -LiteralPath $data) { throw 'Transient mode left a persistent data directory.' }
+                $stage = 'relaunch'
+                $relaunches++
+                Invoke-Editor $package 'write-temp' 'original' 0
+                if (Test-Path -LiteralPath $data) { throw 'Transient relaunch left a persistent data directory.' }
+                if ((Get-FileHash -LiteralPath $package).Hash -ne $before) { throw 'Single-file package changed.' }
+                Write-Host "Trial ${trial}: PASS"
+            } catch {
+                $failed++
+                if ($stage -eq 'relaunch') { $relaunchFailed++ } else { $firstFailed++ }
+                Write-Host "Trial ${trial}: FAIL ($stage): $($_.Exception.Message)"
+                # 不能让残留的持久状态污染后续样本。
+                if ((Test-Path -LiteralPath $data) -or (Get-FileHash -LiteralPath $package).Hash -ne $before) { throw }
+            }
+        }
+    } finally {
+        $rows.Add('## Repeated Notepad++ --write-temp acceptance (standard Windows account)')
+        $rows.Add('')
+        $rows.Add("- Failed rounds: $failed / $done (planned: 30)")
+        $rows.Add("- First launch/save failures: $firstFailed / $done")
+        $rows.Add("- Relaunch failures: $relaunchFailed / $relaunches")
+        $rows.Add('- See the job log for each failure message and any launch dialog.')
+        $rows | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'result.md') -Encoding utf8
+        Write-Host "RESULT failed_rounds=$failed rounds=$done first_failed=$firstFailed relaunch_failed=$relaunchFailed relaunches=$relaunches"
+    }
+    if ($failed) { throw "$failed of $done write-temp rounds failed." }
+    return
 }
 
 $rows.Add("## WinAppImg: Notepad++ acceptance ($Phase, standard Windows account)")
