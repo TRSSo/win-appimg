@@ -32,7 +32,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           components: clippy, rustfmt
-      - uses: actions-rust-lang/rustfmt@v1
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
 
       - uses: giraffate/clippy-action@v1
         with:
@@ -101,7 +102,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           components: clippy, rustfmt
-      - uses: actions-rust-lang/rustfmt@v1
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
 
       - uses: giraffate/clippy-action@v1
         with:
