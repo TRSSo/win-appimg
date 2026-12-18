@@ -541,6 +541,30 @@ impl Waiter {
   }
 }
 
+// Benchmark branch only. Buffer timestamps: no disk I/O on the timed startup path.
+struct StartupTrace {
+  output: Option<std::ffi::OsString>,
+  marks: Vec<(&'static str, &'static str, u128)>,
+}
+impl StartupTrace {
+  fn mark(&mut self, component: &'static str, event: &'static str) {
+    self.marks.push((component, event, std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH).expect("wall clock after Unix epoch").as_micros()));
+  }
+}
+impl Drop for StartupTrace {
+  fn drop(&mut self) {
+    if let Some(path) = &self.output {
+      use std::fmt::Write;
+      let mut report = String::new();
+      for (component, event, micros) in &self.marks {
+        let _ = writeln!(report, "{component},{event},{micros}");
+      }
+      let _ = fs::write(path, report);
+    }
+  }
+}
+
 /// 依次启动所有依赖，再启动应用，并等待应用结束
 ///
 /// - `depend`：按数组顺序启动，每个都需就绪后才启动下一个
@@ -580,23 +604,36 @@ pub fn run(
     *guard = Arc::downgrade(&waiter.iocp);
   }
 
-  // 启动依赖进程
+  let mut trace = StartupTrace {
+    output: std::env::var_os("WIN_APPIMG_TEST_STARTUP_TRACE"),
+    marks: Vec::with_capacity(8),
+  };
   for dep in depend {
+    let component = match dep.name.as_str() {
+      "DwarFS" => "dwarfs",
+      "OverlayFS" => "overlay",
+      "MemFS" => "memfs",
+      _ => "other",
+    };
+    trace.mark(component, "start");
     match waiter.spawn(&dep.name, &dep.program, console) {
       Ok(c) => c,
       Err(code) => {
         return Err(LauncherError::DependStart(dep.name.clone(), code));
       }
     };
-    depend_wait(&waiter, dep)?
+    depend_wait(&waiter, dep)?;
+    trace.mark(component, "ready");
   }
 
   // 启动应用进程，并记录其完成键用于区分是应用还是依赖退出
   let app_index = {
+    trace.mark("app", "start");
     match waiter.spawn("App", app, console) {
       Ok(()) => {}
       Err(code) => return Err(LauncherError::AppStart(code)),
     };
+    trace.mark("app", "ready");
     waiter.childs.len() - 1
   };
 

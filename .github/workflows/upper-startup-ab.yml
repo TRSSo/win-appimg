@@ -1,0 +1,27 @@
+name: Windows upper layer startup A/B
+on:
+  push:
+    branches: [test/windows-upper-startup-ab]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - name: Build instrumented launcher
+        shell: pwsh
+        run: |
+          cargo build -r --all-features --message-format=json-render-diagnostics > "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
+          if ($LASTEXITCODE) { throw 'Build failed.' }
+          target/release/post_build
+          if ($LASTEXITCODE) { throw 'Packer setup failed.' }
+      - name: Compare the writable layers under a standard account
+        shell: pwsh
+        run: ./test/windows/upper-startup-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
