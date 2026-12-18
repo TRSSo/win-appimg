@@ -419,6 +419,20 @@ mod tests {
   use super::*;
 
   #[test]
+  fn bundle_matches_minimum_runtime_versions() {
+    use win_appimg::runtime_versions::{DWARFS_VERSION, OVLFS_VERSION, WINFSP_VERSION};
+
+    let (a, b, c) = WINFSP_VERSION;
+    assert!(WINFSP_URL.ends_with(&format!("/v{a}.{b}/winfsp-{a}.{b}.{c}.msi")));
+    let (a, b, c) = DWARFS_VERSION;
+    assert!(DWARFS_URL.ends_with(&format!(
+      "/v{a}.{b}.{c}/dwarfs-{a}.{b}.{c}-Windows-AMD64.7z"
+    )));
+    let (a, b, c) = OVLFS_VERSION;
+    assert!(OVLFS_URL.ends_with(&format!("/v{a}.{b}.{c}/ovlfs-v{a}.{b}.{c}.exe")));
+  }
+
+  #[test]
   fn hash_constants_are_64_hex_chars() {
     for (url, hash) in [
       (WINFSP_URL, WINFSP_HASH),

@@ -107,11 +107,11 @@ Application files always stay compressed inside the exe. The DwarFS file system 
 
 | Component | Version requirement | Source |
 | :--- | :--- | :--- |
-| [WinFsp](https://github.com/winfsp/winfsp) | 2.2+ | MSI package installed silently by the install script |
-| [DwarFS](https://github.com/mhx/dwarfs) | ≥ 0.15.7 | Mounts the image |
-| [OverlayFS](https://github.com/TRSSo/WinFsp-OverlayFS) | ≥ 0.0.1 | Only needed when using a writable layer |
+| [WinFsp](https://github.com/winfsp/winfsp) | ≥ 2.2.26323 | MSI package installed silently by the install script |
+| [DwarFS](https://github.com/mhx/dwarfs) | ≥ 0.15.10 | Mounts the image |
+| [OverlayFS](https://github.com/TRSSo/WinFsp-OverlayFS) | ≥ 0.0.2 | Only needed when using a writable layer |
 
-Current builds bundle WinFsp v2.2 (2.2.26323), DwarFS v0.15.10, and OverlayFS v0.0.2. The table lists minimum requirements, not bundled versions.
+Current builds bundle WinFsp v2.2 (2.2.26323), DwarFS v0.15.10, and OverlayFS v0.0.2. The minimum supported versions match the bundled versions. Older installations are prompted to upgrade.
 
 > After installation these take up about 10 MiB of disk space. The version requirements above are verified on every launch and an upgrade prompt is shown if they are not met. If installation is impossible, the launcher falls back to extracting to a temporary directory.
 

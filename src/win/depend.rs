@@ -12,19 +12,16 @@ use crate::{
   include_lang, okcancel,
   payload::PayloadData,
   retry,
+  runtime_versions::{DWARFS_VERSION, OVLFS_VERSION, WINFSP_VERSION},
   win::{
     dialog::{self, open_url, show_path},
     sudo,
   },
 };
+use editpe::Image;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 include_lang!();
-
-/// `dwarfs.exe` 的最低版本要求
-const DWARFS_VERSION: (u32, u32, u32) = (0, 15, 7);
-/// `ovlfs.exe` 的最低版本要求
-const OVLFS_VERSION: (u32, u32, u32) = (0, 0, 1);
 
 /// 依赖程序的安装路径
 pub struct DependPath {
@@ -94,7 +91,9 @@ pub fn check_depend(check_ovlfs: bool) -> Result<DependPath> {
     }
   }
 
-  // dwarfs (v0.15.6 [2026-07-26], fuse version 32)
+  check_winfsp_version(&depend_path.winfsp_dll_path)?;
+
+  // dwarfs (v0.15.10 [...], fuse version 32)
   check_version(
     "dwarfs",
     "dwarfs (v",
@@ -112,7 +111,7 @@ pub fn check_depend(check_ovlfs: bool) -> Result<DependPath> {
       }
     }
 
-    // WinFsp OverlayFS v0.0.1
+    // WinFsp OverlayFS v0.0.2
     check_version(
       "ovlfs",
       "WinFsp OverlayFS v",
@@ -150,6 +149,45 @@ pub fn command_no_window<P: AsRef<Path>>(path: P) -> Result<String> {
   Ok(output_str)
 }
 
+/// 读取 WinFsp DLL 的固定文件版本（major.minor.build.revision），不执行 DLL。
+fn check_winfsp_version(path: &Path) -> Result<()> {
+  let image = Image::parse_file(path)
+    .map_err(|err| Error::new(ErrorKind::InvalidData, m!(VersionParseError, "WinFsp", err)))?;
+  let info = image
+    .resource_directory()
+    .and_then(|resource| resource.get_version_info().ok().flatten())
+    .ok_or_else(|| {
+      Error::new(
+        ErrorKind::InvalidData,
+        m!(VersionParseError, "WinFsp", path.display()),
+      )
+    })?;
+  let version = info.info.file_version;
+  check_minimum_version(
+    "WinFsp",
+    (
+      version.major >> 16,
+      version.major & 0xffff,
+      version.minor >> 16,
+    ),
+    WINFSP_VERSION,
+  )
+}
+
+fn check_minimum_version(
+  name: &str,
+  version: (u32, u32, u32),
+  minimum: (u32, u32, u32),
+) -> Result<()> {
+  if version < minimum {
+    return Err(Error::new(
+      ErrorKind::Unsupported,
+      m!(VersionTooLow, name, version.0, version.1, version.2),
+    ));
+  }
+  Ok(())
+}
+
 /// 在 `output` 中查找 `pattern`，解析其后的版本号并与 `minver` 比较
 ///
 /// 逐行扫描，命中 `pattern` 的第一行即参与比较：
@@ -170,13 +208,7 @@ fn check_version(name: &str, pattern: &str, output: &str, minver: (u32, u32, u32
       continue;
     }
     if let Some(version) = parse_version(&version) {
-      if version < minver {
-        return Err(Error::new(
-          ErrorKind::Unsupported,
-          m!(VersionTooLow, name, version.0, version.1, version.2),
-        ));
-      }
-      return Ok(());
+      return check_minimum_version(name, version, minver);
     }
   }
   Err(Error::new(
@@ -331,6 +363,24 @@ mod tests {
   use super::*;
 
   #[test]
+  fn minimum_runtime_versions_reject_old_and_accept_current() {
+    for (name, old, current) in [
+      ("WinFsp", (2, 2, 26215), WINFSP_VERSION),
+      ("DwarFS", (0, 15, 7), DWARFS_VERSION),
+      ("OverlayFS", (0, 0, 1), OVLFS_VERSION),
+    ] {
+      assert_eq!(
+        check_minimum_version(name, old, current)
+          .unwrap_err()
+          .kind(),
+        ErrorKind::Unsupported
+      );
+      assert!(check_minimum_version(name, current, current).is_ok());
+      assert!(check_minimum_version(name, (current.0, current.1, current.2 + 1), current).is_ok());
+    }
+  }
+
+  #[test]
   fn parse_version_full() {
     assert_eq!(parse_version("0.15.7"), Some((0, 15, 7)));
     assert_eq!(parse_version("1.2.3"), Some((1, 2, 3)));
@@ -413,7 +463,7 @@ mod tests {
 
   #[test]
   fn check_version_accepts_equal_or_newer() {
-    let output = "dwarfs (v0.15.7 [2026-07-26], fuse version 32)";
+    let output = "dwarfs (v0.15.10 [2026-07-26], fuse version 32)";
     assert!(check_version("dwarfs", "dwarfs (v", output, DWARFS_VERSION).is_ok());
     assert!(check_version("dwarfs", "dwarfs (v", output, (0, 15, 6)).is_ok());
     assert!(check_version("dwarfs", "dwarfs (v", output, (0, 0, 1)).is_ok());
@@ -445,13 +495,13 @@ mod tests {
 
   #[test]
   fn check_version_scans_multiple_lines() {
-    let output = "usage: ovlfs [options]\nWinFsp OverlayFS v0.0.1\noptions:";
+    let output = "usage: ovlfs [options]\nWinFsp OverlayFS v0.0.2\noptions:";
     assert!(check_version("ovlfs", "WinFsp OverlayFS v", output, OVLFS_VERSION).is_ok());
   }
 
   #[test]
   fn check_version_accepts_ovlfs_actual_output() {
-    let output = "WinFsp OverlayFS v0.0.1";
+    let output = "WinFsp OverlayFS v0.0.2";
     assert!(check_version("ovlfs", "WinFsp OverlayFS v", output, OVLFS_VERSION).is_ok());
   }
 
@@ -475,7 +525,7 @@ mod tests {
   #[test]
   fn check_version_stops_scanning_at_whitespace() {
     // 版本号之后的空白字符会终止扫描
-    let output = "dwarfs (v0.15.7 [2026-07-26])";
+    let output = "dwarfs (v0.15.10 [2026-07-26])";
     assert!(check_version("dwarfs", "dwarfs (v", output, DWARFS_VERSION).is_ok());
   }
 
