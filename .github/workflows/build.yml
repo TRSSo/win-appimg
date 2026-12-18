@@ -21,13 +21,13 @@ jobs:
     name: Windows x64
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@v2.0.2
         with:
           components: clippy, rustfmt
-      - uses: actions-rust-lang/rustfmt@v1
+      - uses: actions-rust-lang/rustfmt@v1.1.2
 
-      - uses: giraffate/clippy-action@v1
+      - uses: giraffate/clippy-action@v1.0.1
         with:
           reporter: github-pr-review
           filter_mode: nofilter
@@ -42,7 +42,7 @@ jobs:
       - run: cargo build -r --all-features
 
       - name: Upload Windows launcher.exe
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: windows-launcher
           path: target/release/launcher.exe
@@ -55,7 +55,7 @@ jobs:
           }
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: win-appimg-windows-x64
           path: win-appimg-*
@@ -82,13 +82,13 @@ jobs:
             artifact: linux-arm64
 
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: actions/checkout@v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@v2.0.2
         with:
           components: clippy, rustfmt
-      - uses: actions-rust-lang/rustfmt@v1
+      - uses: actions-rust-lang/rustfmt@v1.1.2
 
-      - uses: giraffate/clippy-action@v1
+      - uses: giraffate/clippy-action@v1.0.1
         with:
           reporter: github-pr-review
           filter_mode: nofilter
@@ -103,7 +103,7 @@ jobs:
       - run: cargo build -r
 
       - name: Download Windows launcher.exe
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8.0.2
         with:
           name: windows-launcher
           path: windows-launcher
@@ -115,7 +115,7 @@ jobs:
           done
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: win-appimg-${{ matrix.artifact }}
           path: win-appimg-*
@@ -132,13 +132,13 @@ jobs:
       contents: write
     steps:
       - name: Download all build artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8.0.2
         with:
           pattern: win-appimg-*
           path: assets
           merge-multiple: true
 
       - name: Publish to GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@v3.0.6
         with:
           files: assets/*
