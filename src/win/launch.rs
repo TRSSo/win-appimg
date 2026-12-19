@@ -198,23 +198,39 @@ pub struct Depend {
   pub target: PathBuf,
   /// 依赖程序
   pub program: Program,
-  /// OverlayFS 的 MemFS 上层目录：等待 MemFS 就绪后才尝试解析卷根。
-  pub(crate) memfs_upper: Option<PathBuf>,
+  /// OverlayFS 的后端目录：等依赖就绪后再尝试解析卷根。
+  pub(crate) overlay_backing: Option<OverlayBacking>,
 }
+
+pub(crate) struct OverlayBacking {
+  pub(crate) lower: PathBuf,
+  pub(crate) memory_upper: Option<PathBuf>,
+}
+
 impl Depend {
   fn program_for_start(&self) -> Cow<'_, Program> {
-    let Some(root) = self.memfs_upper.as_deref().and_then(resolve_memfs_root) else {
+    let Some(backing) = &self.overlay_backing else {
       return Cow::Borrowed(&self.program);
     };
-    let mut program = self.program.clone();
-    // The OverlayFS arguments always include "-u <directory>". Leave the original
-    // path in place if the command is ever changed to omit the upper argument.
-    if let Some(index) = program.args.windows(2).position(|pair| pair[0] == "-u") {
-      program.args[index + 1] = root;
-      Cow::Owned(program)
-    } else {
-      Cow::Borrowed(&self.program)
+    let roots = [
+      ("-l", Some(backing.lower.as_path()), FILE_READ_ATTRIBUTES),
+      (
+        "-u",
+        backing.memory_upper.as_deref(),
+        FILE_READ_ATTRIBUTES | FILE_ADD_FILE,
+      ),
+    ];
+    let mut program = None;
+    for (flag, mount, access) in roots {
+      let index = self.program.args.windows(2).position(|pair| pair[0] == flag);
+      let Some(index) = index else {
+        continue;
+      };
+      if let Some(root) = mount.and_then(|path| resolve_winfsp_root(path, access)) {
+        program.get_or_insert_with(|| self.program.clone()).args[index + 1] = root;
+      }
     }
+    program.map_or(Cow::Borrowed(&self.program), Cow::Owned)
   }
 }
 
@@ -343,7 +359,7 @@ fn mount_ready(path: &Path) -> bool {
 }
 
 /// 只接受 WinFsp 提供的卷设备根名，不把普通 NTFS 子目录转成设备路径。
-fn memfs_device_path(name: &str) -> Option<String> {
+fn winfsp_device_path(name: &str) -> Option<String> {
   let name = name.trim_end_matches('\\');
   let guid = name.strip_prefix(r"\Device\Volume{")?.strip_suffix('}')?;
   if guid.len() != 36
@@ -360,8 +376,8 @@ fn memfs_device_path(name: &str) -> Option<String> {
   Some(format!(r"\\?\GLOBALROOT{name}\"))
 }
 
-/// 在仍然存活的 MemFS 目录挂载上解析真实卷名，不分配盘符。
-fn resolve_memfs_root(mount: &Path) -> Option<String> {
+/// 在仍然存活的 WinFsp 目录挂载上解析真实卷名，不分配盘符。
+fn resolve_winfsp_root(mount: &Path, access: u32) -> Option<String> {
   let options = || {
     let mut opts = fs::OpenOptions::new();
     opts
@@ -388,12 +404,12 @@ fn resolve_memfs_root(mount: &Path) -> Option<String> {
     String::from_utf16(&name[..len]).ok()
   }
   let original = nt_name(&handle)?;
-  let direct = memfs_device_path(&original)?;
+  let direct = winfsp_device_path(&original)?;
   // Probe the same access OverlayFS requires at mount time. If the device
   // namespace is unavailable, keep the existing directory path.
   let direct_handle = options().open(&direct).ok()?;
   let resolved = nt_name(&direct_handle)?;
-  memfs_device_path(&resolved).filter(|path| path.eq_ignore_ascii_case(&direct))
+  winfsp_device_path(&resolved).filter(|path| path.eq_ignore_ascii_case(&direct))
 }
 
 /// 每隔 10 毫秒检查 `dep` 是否就绪，总等待约 100 秒。
@@ -832,17 +848,17 @@ mod tests {
   }
 
   #[test]
-  fn memfs_device_path_keeps_the_root_separator_and_rejects_other_paths() {
+  fn winfsp_device_path_keeps_the_root_separator_and_rejects_other_paths() {
     let name = r"\Device\Volume{a2f4d252-fb50-11f1-8ac5-70a8a58ddc86}";
     let expected = r"\\?\GLOBALROOT\Device\Volume{a2f4d252-fb50-11f1-8ac5-70a8a58ddc86}\";
-    assert_eq!(memfs_device_path(name).as_deref(), Some(expected));
+    assert_eq!(winfsp_device_path(name).as_deref(), Some(expected));
     assert_eq!(
-      memfs_device_path(&format!(r"{name}\")).as_deref(),
+      winfsp_device_path(&format!(r"{name}\")).as_deref(),
       Some(expected)
     );
-    assert!(memfs_device_path(&format!(r"{name}\subdir")).is_none());
-    assert!(memfs_device_path(r"\Device\HarddiskVolume2").is_none());
-    assert!(memfs_device_path(r"\Device\Volume{not-a-guid}").is_none());
+    assert!(winfsp_device_path(&format!(r"{name}\subdir")).is_none());
+    assert!(winfsp_device_path(r"\Device\HarddiskVolume2").is_none());
+    assert!(winfsp_device_path(r"\Device\Volume{not-a-guid}").is_none());
   }
 
   #[test]
@@ -853,10 +869,13 @@ mod tests {
       target: root.path().join("view"),
       program: Program {
         path: "ovlfs.exe".into(),
-        args: vec!["-u".into(), "upper".into()],
+        args: vec!["-l".into(), "lower".into(), "-u".into(), "upper".into()],
         workdir: None,
       },
-      memfs_upper: Some(root.path().to_path_buf()),
+      overlay_backing: Some(OverlayBacking {
+        lower: root.path().to_path_buf(),
+        memory_upper: Some(root.path().to_path_buf()),
+      }),
     };
     assert!(matches!(dep.program_for_start(), Cow::Borrowed(_)));
   }

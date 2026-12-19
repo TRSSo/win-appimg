@@ -97,13 +97,18 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
                 throw 'Could not identify OverlayFS mount point from its command line.'
             }
             $mountName = $Matches[1]
+            $volumeRoot = '\\\\\?\\GLOBALROOT\\Device\\Volume\{[0-9a-f-]+\}\\'
+            if ($overlay.CommandLine -notmatch "(?:^|\s)-l\s+$volumeRoot(?:\s|$)" -or
+                [NotepadProbe]::GetLogicalDrives() -ne $driveMask) {
+                throw 'Expected the DwarFS lower device root without a new drive letter.'
+            }
             if ($Mode -eq 'write-memory') {
                 if ($memfs.CommandLine -notmatch '(?:^|\s)-m\s+[A-Za-z0-9_-]{6}(?:\s|$)' -or
-                    $overlay.CommandLine -notmatch '(?:^|\s)-u\s+\\\\\?\\GLOBALROOT\\Device\\Volume\{[0-9a-f-]+\}\\(?:\s|$)' -or
+                    $overlay.CommandLine -notmatch "(?:^|\s)-u\s+$volumeRoot(?:\s|$)" -or
                     [NotepadProbe]::GetLogicalDrives() -ne $driveMask) {
                     throw 'Expected the MemFS upper device root with directory mounts and no new drive letters.'
                 }
-            } elseif ($overlay.CommandLine.Contains('GLOBALROOT', [StringComparison]::OrdinalIgnoreCase)) {
+            } elseif ($overlay.CommandLine -match "(?:^|\s)-u\s+$volumeRoot(?:\s|$)") {
                 throw 'Non-memory writable mode should keep its original upper path.'
             }
             $roots = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Force | ForEach-Object {

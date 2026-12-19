@@ -113,6 +113,8 @@ Application files always stay compressed inside the exe. The DwarFS file system 
 
 Current builds bundle WinFsp v2.2 (2.2.26323), DwarFS v0.15.10, and OverlayFS v0.0.3. The minimum supported versions match the bundled versions. Older installations are prompted to upgrade.
 
+With OverlayFS, the DwarFS lower and MemFS upper use verified device volume paths when available, falling back to their original directories otherwise. The application still sees an ordinary directory, and no new drive letter is allocated.
+
 > After installation these take up about 10 MiB of disk space. The version requirements above are verified on every launch and an upgrade prompt is shown if they are not met. If installation is impossible, the launcher falls back to extracting to a temporary directory.
 
 ---
