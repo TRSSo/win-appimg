@@ -385,7 +385,7 @@ fn resolve_winfsp_root(mount: &Path, access: u32) -> Option<String> {
   let options = || {
     let mut opts = fs::OpenOptions::new();
     opts
-      .access_mode(FILE_READ_ATTRIBUTES | FILE_ADD_FILE)
+      .access_mode(access)
       .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
       .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
     opts

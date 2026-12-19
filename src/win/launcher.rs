@@ -255,7 +255,7 @@ impl Launcher<'_> {
         self.depend.push(Depend {
           name: "MemFS".to_string(),
           target: path.clone(),
-          memfs_upper: None,
+          overlay_backing: None,
           program: Program {
             path: depend_path.memfs_path.to_string_lossy().to_string(),
             args: vec![
