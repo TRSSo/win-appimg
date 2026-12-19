@@ -37,8 +37,8 @@ On Linux, [AppImage](https://appimage.org/) gives us "one file, one application"
 Unlike a self-extracting archive, WinAppImg does **not** unpack files to disk:
 
 ```
-Traditional SFX:  exe ──extract──> %TEMP%\xxx\ (all files) ──run──> app.exe
-WinAppImg:        exe ──mount────> %TEMP%\virtual drive (on-demand, highly compressed) ──run──> app.exe
+Traditional SFX:  exe --extract all files-----> %TEMP%\temporary directory --run--> app.exe
+WinAppImg:        exe --mount storage volume--> %TEMP%\reparse point --------run--> app.exe
 ```
 
 Application files always stay compressed inside the exe. The DwarFS file system decompresses them on demand, so a cold start only reads the blocks that are actually accessed.
@@ -70,8 +70,8 @@ Application files always stay compressed inside the exe. The DwarFS file system 
 
 ### Launcher
 
-- **On-demand mounting**: mounts the application image through WinFsp + DwarFS and unmounts it on exit
-- **Writable layer** (experimental): not recommended — change the program's behavior instead of writing to its own directory
+- **On-demand mounting**: mounts the DwarFS image directly through WinFsp in read-only mode by default and unmounts it on exit
+- **Writable layer**: enable OverlayFS when the app needs to write inside the mounted image. Writes go to the upper layer and leave the original image unchanged
   - `Save` — stored in a `.data` folder next to the exe, persisted
   - `Temp` — stored in a temporary directory, discarded on exit
   - `Memory` — stored in the MemFS in-memory file system
@@ -294,9 +294,9 @@ Current status: Installed
 | `--set-manifest <FILE>` | — | Replace the UAC manifest file |
 | `--use-mkdwarfs` | off | Call an external `mkdwarfs` to build the image instead of the built-in packer |
 | `--started-time <SECOND>` | `0` | Exiting within this many seconds of start counts as a startup failure; `0` disables the check |
-| `--write` | off | Save the writable layer to a `.data` folder next to the exe (experimental) |
-| `--write-temp` | off | Save the writable layer to a temporary directory, discarded on exit (experimental) |
-| `--write-memory` | off | Use MemFS without a drive letter (experimental) |
+| `--write` | off | Save the writable layer to a `.data` folder next to the exe |
+| `--write-temp` | off | Save the writable layer to a temporary directory, discarded on exit |
+| `--write-memory` | off | Use MemFS without a drive letter |
 | `-h, --help` | — | Show help (`-h` for the short version) |
 | `-V, --version` | — | Show the version |
 
@@ -338,16 +338,16 @@ Parsing rules: split on `.`, parse each segment as a `u16`, invalid segments are
 
 ### Writable Layer Modes
 
+**Prefer mounting DwarFS directly.** If the app does not need to write inside the image, or can store settings, caches, and saved data outside it, leave the `--write*` options off. OverlayFS is only needed when the app must write inside the mounted image.
+
 | Mode | Option | Storage | After exit | Typical scenario |
 | :--- | :--- | :--- | :--- | :--- |
-| Read-only | (default) | — | — | Most applications that do not write to their own directory |
+| Direct DwarFS mount (read-only) | (default) | — | — | No writes needed inside the image |
 | `Save` | `--write` | `<name>.data` next to the exe | Kept | Files written to the program directory need to be kept |
 | `Temp` | `--write-temp` | Temporary directory | Discarded | Writes temporary files at runtime but nothing needs to persist |
 | `Memory` | `--write-memory` | MemFS RAM disk | Discarded | Frequent writes that should not touch the disk |
 
 `Memory` mode allows up to 65,536 MemFS entries (including directories and internal markers), with a 256 MiB limit per file. These limits do not cap total RAM usage, and the volume's reported capacity does not represent available RAM. Use `Temp` for large files or large write workloads, or `Save` to retain the data.
-
-> WinAppImg’s writable-layer integration is still **experimental**. If the app lets you configure its data directory, prefer that setting.
 
 ---
 
@@ -381,7 +381,8 @@ User starts MyApp.exe
     │      └─ Missing → dialog → extract embedded deps → silent install via UAC
     │                          └─ Not embedded → dialog prompting download
     │
-    ├─ Mount the image to a temp directory (polls for the mount point, ~100s timeout)
+    ├─ Mount the DwarFS image to a temp directory (waits until it can be listed, ~100s timeout)
+    │      └─ Mount OverlayFS if a writable layer is enabled
     │
     ├─ Start the application process (inherit the console or hide the window)
     │      └─ If started_time is set, exiting within it counts as a startup failure
