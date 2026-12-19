@@ -5,6 +5,9 @@ using System.Text;
 
 public static class NotepadProbe
 {
+    [DllImport("kernel32.dll")]
+    public static extern uint GetLogicalDrives();
+
     private delegate bool ChildProc(IntPtr window, IntPtr data);
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(ChildProc callback, IntPtr data);

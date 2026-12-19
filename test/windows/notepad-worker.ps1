@@ -34,6 +34,7 @@ function Assert-Document([string] $File, [string] $Expected) {
 }
 
 function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [int] $Wrap, [switch] $Save) {
+    $driveMask = [NotepadProbe]::GetLogicalDrives()
     $launcher = Start-Process -FilePath $Package -PassThru
     $app = $null
     $declinedInstall = $false
@@ -96,6 +97,15 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
                 throw 'Could not identify OverlayFS mount point from its command line.'
             }
             $mountName = $Matches[1]
+            if ($Mode -eq 'write-memory') {
+                if ($memfs.CommandLine -notmatch '(?:^|\s)-m\s+[A-Za-z0-9_-]{6}(?:\s|$)' -or
+                    $overlay.CommandLine -notmatch '(?:^|\s)-u\s+\\\\\?\\GLOBALROOT\\Device\\Volume\{[0-9a-f-]+\}\\(?:\s|$)' -or
+                    [NotepadProbe]::GetLogicalDrives() -ne $driveMask) {
+                    throw 'Expected the MemFS upper device root with directory mounts and no new drive letters.'
+                }
+            } elseif ($overlay.CommandLine.Contains('GLOBALROOT', [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Non-memory writable mode should keep its original upper path.'
+            }
             $roots = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Force | ForEach-Object {
                 $mount = Join-Path $_.FullName $mountName
                 if ([IO.File]::Exists((Join-Path $mount 'probe.txt'))) { $mount }

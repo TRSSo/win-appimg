@@ -210,6 +210,7 @@ impl Launcher<'_> {
     self.depend.push(Depend {
       name: "DwarFS".to_string(),
       target: dwarfs_path.clone(),
+      memfs_upper: None,
       program: Program {
         path: depend_path.dwarfs_path.to_string_lossy().to_string(),
         args: vec![
@@ -225,6 +226,7 @@ impl Launcher<'_> {
       },
     });
 
+    let mut memfs_upper = None;
     let path = match self.payload.exe_writable {
       WritableType::Save => {
         let name = self
@@ -253,6 +255,7 @@ impl Launcher<'_> {
         self.depend.push(Depend {
           name: "MemFS".to_string(),
           target: path.clone(),
+          memfs_upper: None,
           program: Program {
             path: depend_path.memfs_path.to_string_lossy().to_string(),
             args: vec![
@@ -267,6 +270,7 @@ impl Launcher<'_> {
             workdir: workdir.clone(),
           },
         });
+        memfs_upper = Some(path);
         name
       }
 
@@ -279,6 +283,7 @@ impl Launcher<'_> {
     self.depend.push(Depend {
       name: "OverlayFS".to_string(),
       target: ovlfs_path.clone(),
+      memfs_upper,
       program: Program {
         path: depend_path.ovlfs_path.to_string_lossy().to_string(),
         args: vec![
