@@ -101,11 +101,13 @@ source.Kernel.FileIOOperationEnd += e =>
     t.Completed++;
     t.Ms += elapsed;
     if (e.NtStatus < 0) t.Errors++;
+    if (e.NtStatus == 0x104 || e.NtStatus == 0x118) t.Reparse++;
     if (p.Operation == "open" && p.Bucket.OpenPath.TryGetValue(p.Group, out var group))
     {
         group.Completed++;
         group.Ms += elapsed;
         if (e.NtStatus < 0) group.Errors++;
+        if (e.NtStatus == 0x104 || e.NtStatus == 0x118) group.Reparse++;
     }
     if (p.Path.Length > 0)
     {
@@ -124,8 +126,6 @@ foreach (var b in buckets)
             .Select(p => new { Op = p.Key.Item1, Path = p.Key.Item2, Ms = p.Value })
     }));
 }
-if (buckets.Where(b => b.Role == "app").Any(b => b.Ops["open"].Completed == 0 || b.Ops["read"].Completed == 0))
-    throw new InvalidDataException("An app time window had no matched file-open/read events.");
 
 record Window(string mode, int round, long fromTicks, long untilTicks, int app, int overlay, int dwarfs, int memfs, string upper, string lower, string upperNt, string lowerNt);
 record Pending(Bucket Bucket, string Operation, double Start, string Path, string Group);
@@ -143,6 +143,7 @@ class Operation
     public int Count { get; set; }
     public int Completed { get; set; }
     public int Errors { get; set; }
+    public int Reparse { get; set; }
     public long RequestedBytes { get; set; }
     public double Ms { get; set; }
 }

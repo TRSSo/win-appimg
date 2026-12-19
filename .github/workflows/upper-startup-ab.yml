@@ -1,7 +1,7 @@
-name: Windows OverlayFS startup open call sites
+name: Windows MemFS directory versus drive I/O
 on:
   push:
-    branches: [test/windows-overlay-open-sites]
+    branches: [test/windows-memfs-mount-probe]
 permissions:
   contents: read
 jobs:
@@ -14,14 +14,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: TRSSo/WinFsp-OverlayFS
-          ref: b60eb224ff51dfed8621e45e02368ee9eebbb703
-          path: overlay-source
-          persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@v2
-      - name: Build instrumented launcher
+      - name: Build and prepare the original dependency bundle
         shell: pwsh
         run: |
           cargo build -r --all-features --message-format=json-render-diagnostics > "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
@@ -30,6 +24,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'Packer setup failed.' }
       - name: Build test-only ETW collector
         run: dotnet build test/windows/startup-fileio -c Release -o target/startup-fileio
-      - name: Compare the writable layers under a standard account
+      - name: Compare MemFS paths under a standard account
         shell: pwsh
-        run: ./test/windows/upper-startup-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -TraceCollector target/startup-fileio/startup-fileio.dll -OverlaySource overlay-source
+        run: ./test/windows/memfs-mount-probe.ps1 -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -TraceCollector target/startup-fileio/startup-fileio.dll -Replica ${{ matrix.replica }}
