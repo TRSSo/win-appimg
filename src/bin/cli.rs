@@ -103,13 +103,13 @@ struct Args {
   )]
   started_time: u16,
 
-  /// 保存可写层（实验性）
+  /// 保存可写层
   #[arg(long, help = m!(Write))]
   write: bool,
-  /// 临时可写层（实验性）
+  /// 临时可写层
   #[arg(long, hide_short_help = true, help = m!(WriteTemp))]
   write_temp: bool,
-  /// 内存可写层（实验性）
+  /// 内存可写层
   #[arg(long, hide_short_help = true, help = m!(WriteMemory))]
   write_memory: bool,
 }

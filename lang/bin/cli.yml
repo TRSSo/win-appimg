@@ -61,13 +61,13 @@ StartedTime:
   - 判断为启动成功时间
 Write:
   - Save writable layer (experimental)
-  - 保存可写层（实验性）
+  - 保存可写层
 WriteTemp:
   - Temporary writable layer (experimental)
-  - 临时可写层（实验性）
+  - 临时可写层
 WriteMemory:
   - Memory writable layer (experimental)
-  - 内存可写层（实验性）
+  - 内存可写层
 
 InputCommand:
   - Please enter the command to execute
