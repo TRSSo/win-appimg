@@ -27,8 +27,8 @@ public static class StartupTracePath
     }
 }
 '@
-$arms = @('write-temp', 'write-memory', 'write-memory-batch')
-$repetitions = 18
+$arms = @('write-temp', 'write-memory')
+$repetitions = 12
 $settingsRoot = Join-Path $PSScriptRoot 'benchmark-settings'
 $directFixture = Join-Path $PSScriptRoot 'benchmark-direct'
 foreach ($mode in $arms) {
@@ -44,7 +44,15 @@ function Measure-Startup([string] $Mode) {
     $program = Join-Path $PSScriptRoot "benchmark-$package.exe"
     $info = [Diagnostics.ProcessStartInfo]::new($program)
     $info.WorkingDirectory = $PSScriptRoot
-    $info.Environment['WIN_APPIMG_TEST_BATCH_UPPER'] = if ($batch) { '1' } else { '0' }
+    $info.Environment['WIN_APPIMG_TEST_OVLFS_PATH'] = Join-Path $PSScriptRoot 'ovlfs.exe'
+    $nativePrefix = Join-Path $env:TEMP 'overlay-calls'
+    $nativeRequest = "$nativePrefix.txt"
+    $nativeReport = "$nativePrefix.csv"
+    $nativeDone = "$nativePrefix.done"
+    foreach ($file in @($nativeRequest, $nativeReport, $nativeDone)) {
+        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+    }
+    $info.Environment['WIN_APPIMG_TEST_OVL_CALLS'] = $nativePrefix
     $trace = Join-Path $env:TEMP 'launch-phase.csv'
     if (Test-Path -LiteralPath $trace) { Remove-Item -LiteralPath $trace }
     $info.Environment['WIN_APPIMG_TEST_STARTUP_TRACE'] = $trace
@@ -128,6 +136,20 @@ function Measure-Startup([string] $Mode) {
             dwarfs = [int]($children | Where-Object Name -eq 'dwarfs.exe').ProcessId
             memfs = [int]($children | Where-Object Name -eq 'memfs-x64.exe').ProcessId
         }
+        $range = "$($app.StartTime.ToUniversalTime().ToFileTimeUtc()) $($readyUtc.ToFileTimeUtc())"
+        [IO.File]::WriteAllText("$nativeRequest.tmp", $range, [Text.Encoding]::ASCII)
+        [IO.File]::Move("$nativeRequest.tmp", $nativeRequest)
+        $dumpWait = [Diagnostics.Stopwatch]::StartNew()
+        while (!(Test-Path -LiteralPath $nativeDone)) {
+            if ($launcher.HasExited -or $dumpWait.Elapsed.TotalSeconds -gt 8) { throw 'OverlayFS call-site report timed out.' }
+            Start-Sleep -Milliseconds 10
+        }
+        $nativeRows = @(Import-Csv -LiteralPath $nativeReport)
+        if ($nativeRows.Count -lt 100) { throw "Too few instrumented OverlayFS calls: $($nativeRows.Count)." }
+        $siteGroups = @($nativeRows | Group-Object api, callback, site, side, category | ForEach-Object {
+            $first = $_.Group[0]
+            [pscustomobject]@{ api = $first.api; cb = $first.callback; site = $first.site; side = $first.side; path = $first.category; count = $_.Count }
+        })
         [NotepadProbe]::PostCommand($window, 41011)
         if (!$app.WaitForExit(15000) -or $app.get_ExitCode() -ne 0) { throw "$Mode editor did not exit cleanly." }
         if (!$launcher.WaitForExit(15000) -or $launcher.get_ExitCode() -ne 0 -or (Test-Path -LiteralPath $session)) {
@@ -151,6 +173,7 @@ function Measure-Startup([string] $Mode) {
         $expected += @('overlay-start', 'overlay-ready', 'app-start', 'app-ready')
         if (($marks.Keys -join ',') -cne ($expected -join ',')) { throw "Unexpected phase sequence for ${Mode}: $($marks.Keys -join ',')." }
         return [ordered]@{
+            siteGroups = $siteGroups
             window = $traceWindow
             startup_ms = $readyMs
             pre_mount_ms = $marks['dwarfs-start']
@@ -201,6 +224,8 @@ for ($round = 0; $round -lt $repetitions; $round++) {
         $measurement.window['round'] = $round + 1
         Add-Content -LiteralPath (Join-Path $PSScriptRoot 'trace-windows.jsonl') -Value ($measurement.window | ConvertTo-Json -Compress)
         $measurement.Remove('window')
+        Write-Host ('OVLCALL ' + ([pscustomobject]@{ mode = $mode; round = $round + 1; groups = $measurement.siteGroups } | ConvertTo-Json -Compress -Depth 4))
+        $measurement.Remove('siteGroups')
         $row = [ordered]@{ round = $round + 1; mode = $mode }
         foreach ($key in $measurement.Keys) {
             $row[$key] = if ($null -ne $measurement[$key]) { Format-Ms $measurement[$key] } else { '' }
