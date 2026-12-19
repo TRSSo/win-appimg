@@ -1,7 +1,34 @@
 # Called by notepad-worker.ps1 after it verifies the standard account and loads NotepadProbe.
 $ErrorActionPreference = 'Stop'
-$arms = @('write-temp', 'write-memory')
-$repetitions = 12
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+public static class StartupTracePath
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(string path, uint access, uint share,
+        IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint size, uint flags);
+
+    public static string NtName(string path)
+    {
+        using (var file = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
+        {
+            if (file.IsInvalid) return "";
+            var text = new StringBuilder(32768);
+            uint count = GetFinalPathNameByHandle(file, text, (uint)text.Capacity, 0x0a);
+            return count > 0 && count < text.Capacity ? text.ToString() : "";
+        }
+    }
+}
+'@
+$arms = @('write-temp', 'write-memory', 'write-memory-batch')
+$repetitions = 18
 $settingsRoot = Join-Path $PSScriptRoot 'benchmark-settings'
 $directFixture = Join-Path $PSScriptRoot 'benchmark-direct'
 foreach ($mode in $arms) {
@@ -11,9 +38,13 @@ foreach ($mode in $arms) {
 }
 
 function Measure-Startup([string] $Mode) {
-    $program = Join-Path $PSScriptRoot "benchmark-$Mode.exe"
+    $isMemory = $Mode -ne 'write-temp'
+    $batch = $Mode -eq 'write-memory-batch'
+    $package = if ($isMemory) { 'write-memory' } else { 'write-temp' }
+    $program = Join-Path $PSScriptRoot "benchmark-$package.exe"
     $info = [Diagnostics.ProcessStartInfo]::new($program)
     $info.WorkingDirectory = $PSScriptRoot
+    $info.Environment['WIN_APPIMG_TEST_BATCH_UPPER'] = if ($batch) { '1' } else { '0' }
     $trace = Join-Path $env:TEMP 'launch-phase.csv'
     if (Test-Path -LiteralPath $trace) { Remove-Item -LiteralPath $trace }
     $info.Environment['WIN_APPIMG_TEST_STARTUP_TRACE'] = $trace
@@ -63,7 +94,7 @@ function Measure-Startup([string] $Mode) {
         $editor = $children | Where-Object { $_.ProcessId -eq $pidSeen -and $_.Name -eq 'notepad++.exe' }
         if (!$editor -or 'dwarfs.exe' -notin $children.Name -or
             'ovlfs.exe' -notin $children.Name -or
-            ('memfs-x64.exe' -in $children.Name) -ne ($Mode -eq 'write-memory')) {
+            ('memfs-x64.exe' -in $children.Name) -ne ($isMemory)) {
             throw "Unexpected process topology for $Mode."
         }
         $root = Split-Path -Parent $editor.ExecutablePath
@@ -75,7 +106,20 @@ function Measure-Startup([string] $Mode) {
         }
         $app = [Diagnostics.Process]::GetProcessById($pidSeen)
         $null = $app.Handle
+        $ovl = $children | Where-Object Name -eq 'ovlfs.exe'
+        if (($ovl.CommandLine -match '(?:^|\s)--batch-upper-parents(?:\s|$)') -ne $batch) {
+            throw "OverlayFS option did not match $Mode."
+        }
+        if ($ovl.CommandLine -notmatch '(?:^|\s)-l\s+([A-Za-z0-9_-]+)\s+-u\s+([A-Za-z0-9_-]+)(?:\s|$)') {
+            throw "Unexpected OverlayFS lower/upper args for $Mode."
+        }
+        $lowerRoot = Join-Path $session $Matches[1]
+        $upperRoot = Join-Path $session $Matches[2]
         $traceWindow = @{
+            upper = $upperRoot
+            lower = $lowerRoot
+            upperNt = [StartupTracePath]::NtName($upperRoot)
+            lowerNt = [StartupTracePath]::NtName($lowerRoot)
             mode = $Mode
             fromTicks = $app.StartTime.ToUniversalTime().Ticks
             untilTicks = $readyUtc.Ticks
@@ -103,7 +147,7 @@ function Measure-Startup([string] $Mode) {
             $marks[$key] = $offset
         }
         $expected = @('dwarfs-start', 'dwarfs-ready')
-        if ($Mode -eq 'write-memory') { $expected += @('memfs-start', 'memfs-ready') }
+        if ($isMemory) { $expected += @('memfs-start', 'memfs-ready') }
         $expected += @('overlay-start', 'overlay-ready', 'app-start', 'app-ready')
         if (($marks.Keys -join ',') -cne ($expected -join ',')) { throw "Unexpected phase sequence for ${Mode}: $($marks.Keys -join ',')." }
         return [ordered]@{
@@ -111,11 +155,11 @@ function Measure-Startup([string] $Mode) {
             startup_ms = $readyMs
             pre_mount_ms = $marks['dwarfs-start']
             dwarfs_ms = $marks['dwarfs-ready'] - $marks['dwarfs-start']
-            memfs_ms = if ($Mode -eq 'write-memory') { $marks['memfs-ready'] - $marks['memfs-start'] } else { 0.0 }
+            memfs_ms = if ($isMemory) { $marks['memfs-ready'] - $marks['memfs-start'] } else { 0.0 }
             overlay_ms = $marks['overlay-ready'] - $marks['overlay-start']
             app_create_ms = $marks['app-ready'] - $marks['app-start']
             document_ms = $readyMs - $marks['app-ready']
-            handoff_ms = if ($Mode -eq 'write-memory') {
+            handoff_ms = if ($isMemory) {
                 ($marks['memfs-start'] - $marks['dwarfs-ready']) + ($marks['overlay-start'] - $marks['memfs-ready']) + ($marks['app-start'] - $marks['overlay-ready'])
             } else { ($marks['overlay-start'] - $marks['dwarfs-ready']) + ($marks['app-start'] - $marks['overlay-ready']) }
         }

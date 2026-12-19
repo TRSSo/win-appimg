@@ -284,14 +284,22 @@ impl Launcher<'_> {
       target: ovlfs_path.clone(),
       program: Program {
         path: depend_path.ovlfs_path.to_string_lossy().to_string(),
-        args: vec![
-          "-l".to_string(),
-          dwarfs_path_name,
-          "-u".to_string(),
-          path,
-          "-m".to_string(),
-          ovlfs_path_name,
-        ],
+        args: {
+          let mut args = vec![
+            "-l".to_string(),
+            dwarfs_path_name,
+            "-u".to_string(),
+            path,
+            "-m".to_string(),
+            ovlfs_path_name,
+          ];
+          if env::var_os("WIN_APPIMG_TEST_BATCH_UPPER").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+          {
+            args.push("--batch-upper-parents".to_owned());
+          }
+          args
+        },
         workdir: workdir.clone(),
       },
     });

@@ -1,7 +1,7 @@
-name: Windows startup file I/O A/B
+name: Windows startup upper-parent batch A/B
 on:
   push:
-    branches: [test/windows-startup-fileio]
+    branches: [test/windows-startup-upper-batch]
 permissions:
   contents: read
 jobs:

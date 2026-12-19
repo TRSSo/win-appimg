@@ -54,8 +54,36 @@ void Start(TraceEvent e, ulong irp, string operation, int bytes, string? path)
     var entry = bucket.Ops[operation];
     entry.Count++;
     entry.RequestedBytes += Math.Max(0, bytes);
+    var group = operation == "open" ? ClassifyPath(bucket.Window, path) : "";
+    if (operation == "open")
+    {
+        if (!bucket.OpenPath.TryGetValue(group, out var category))
+            bucket.OpenPath[group] = category = new Operation();
+        category.Count++;
+    }
     if (irp != 0) pending[irp] = new(bucket, operation, e.TimeStampRelativeMSec,
-        Path.GetFileName(path ?? "").ToLowerInvariant());
+        Path.GetFileName(path ?? "").ToLowerInvariant(), group);
+}
+string ClassifyPath(Window w, string? raw)
+{
+    if (string.IsNullOrEmpty(raw)) return "unnamed";
+    var name = raw.Replace('/', '\\');
+    if (name.StartsWith(@"\\?\") || name.StartsWith(@"\??\")) name = name[4..];
+    foreach (var (role, root) in new[] { ("upper", w.upperNt), ("upper", w.upper), ("lower", w.lowerNt), ("lower", w.lower) })
+    {
+        var prefix = root?.TrimEnd('\\');
+        if (string.IsNullOrEmpty(prefix)) continue;
+        if (name.Equals(prefix, StringComparison.OrdinalIgnoreCase)) return role + ":<root>";
+        if (name.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase))
+        {
+            var relative = name[(prefix.Length + 1)..].TrimEnd('\\').ToLowerInvariant();
+            if (relative == "plugins" || (relative.StartsWith("plugins\\") && relative.Count(x => x == '\\') == 1 && !Path.HasExtension(relative)))
+                return role + ":plugins-dir";
+            return role + ":" + (relative.EndsWith(".dll") ? "dll" : relative == "probe.txt" ? "probe" : "other");
+        }
+    }
+    var leaf = Path.GetFileName(name).ToLowerInvariant();
+    return leaf is "plugins" or "mimetools" or "nppconverter" or "nppexport" ? "unmapped:plugins-dir-name" : "unmapped:other";
 }
 using var source = new ETWTraceEventSource(args[1]);
 source.Kernel.FileIOCreate += e => Start(e, e.IrpPtr, "open", 0, e.FileName);
@@ -73,6 +101,12 @@ source.Kernel.FileIOOperationEnd += e =>
     t.Completed++;
     t.Ms += elapsed;
     if (e.NtStatus < 0) t.Errors++;
+    if (p.Operation == "open" && p.Bucket.OpenPath.TryGetValue(p.Group, out var group))
+    {
+        group.Completed++;
+        group.Ms += elapsed;
+        if (e.NtStatus < 0) group.Errors++;
+    }
     if (p.Path.Length > 0)
     {
         var key = (p.Operation, p.Path);
@@ -85,7 +119,7 @@ if (source.EventsLost != 0) throw new InvalidDataException("ETW dropped events; 
 foreach (var b in buckets)
 {
     Console.WriteLine("FILEIO " + JsonSerializer.Serialize(new {
-        b.Window.mode, b.Window.round, b.Role, b.Images, b.Ops,
+        b.Window.mode, b.Window.round, b.Role, b.Images, b.Ops, b.OpenPath,
         Top = b.Paths.OrderByDescending(p => p.Value).Take(6)
             .Select(p => new { Op = p.Key.Item1, Path = p.Key.Item2, Ms = p.Value })
     }));
@@ -93,14 +127,15 @@ foreach (var b in buckets)
 if (buckets.Where(b => b.Role == "app").Any(b => b.Ops["open"].Completed == 0 || b.Ops["read"].Completed == 0))
     throw new InvalidDataException("An app time window had no matched file-open/read events.");
 
-record Window(string mode, int round, long fromTicks, long untilTicks, int app, int overlay, int dwarfs, int memfs);
-record Pending(Bucket Bucket, string Operation, double Start, string Path);
+record Window(string mode, int round, long fromTicks, long untilTicks, int app, int overlay, int dwarfs, int memfs, string upper, string lower, string upperNt, string lowerNt);
+record Pending(Bucket Bucket, string Operation, double Start, string Path, string Group);
 class Bucket(Window window, string role)
 {
     public Window Window { get; } = window;
     public string Role { get; } = role;
     public int Images;
     public Dictionary<string, Operation> Ops { get; } = new[] {"open", "read", "query", "enum", "write"}.ToDictionary(x => x, _ => new Operation());
+    public Dictionary<string, Operation> OpenPath { get; } = [];
     public Dictionary<(string, string), double> Paths { get; } = [];
 }
 class Operation
