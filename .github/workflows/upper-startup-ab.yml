@@ -1,7 +1,7 @@
-name: Windows startup upper-parent batch A/B
+name: Windows startup no-letter MemFS A/B
 on:
   push:
-    branches: [test/windows-startup-upper-batch]
+    branches: [test/windows-startup-direct-upper]
 permissions:
   contents: read
 jobs:

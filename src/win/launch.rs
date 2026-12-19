@@ -1,6 +1,7 @@
 use std::{
   fmt::Display,
   fs,
+  os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
   path::{Path, PathBuf},
   ptr::{null, null_mut},
   sync::{Arc, Mutex, OnceLock, Weak},
@@ -14,6 +15,7 @@ use windows_sys::{
       CloseHandle, ERROR_OPERATION_ABORTED, FALSE, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
       TRUE, WAIT_OBJECT_0, WAIT_TIMEOUT, WIN32_ERROR,
     },
+    Storage::FileSystem::GetFinalPathNameByHandleW,
     System::{
       Console::{
         CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
@@ -565,6 +567,35 @@ impl Drop for StartupTrace {
   }
 }
 
+// Benchmark-only: resolve a known, live MemFS mount; do not accept a caller-supplied device name.
+fn direct_memfs_root(path: &Path) -> Result<String, WIN32_ERROR> {
+  let dir = fs::OpenOptions::new()
+    .access_mode(0x80) // FILE_READ_ATTRIBUTES
+    .share_mode(7)
+    .custom_flags(0x0200_0000) // FILE_FLAG_BACKUP_SEMANTICS
+    .open(path)
+    .map_err(|err| err.raw_os_error().unwrap_or(1) as u32)?;
+  let mut name = [0u16; 512];
+  let len = unsafe {
+    GetFinalPathNameByHandleW(dir.as_raw_handle(), name.as_mut_ptr(), name.len() as u32, 2)
+  } as usize;
+  if len == 0 {
+    return Err(unsafe { GetLastError() });
+  }
+  if len >= name.len() {
+    return Err(122);
+  }
+  let name = String::from_utf16_lossy(&name[..len]);
+  let device = name.trim_end_matches('\\');
+  if !device.starts_with(r"\Device\Volume{")
+    || !device.ends_with('}')
+    || device[8..].contains('\\')
+  {
+    return Err(123);
+  }
+  Ok(format!(r"\\?\GLOBALROOT{device}\"))
+}
+
 /// 依次启动所有依赖，再启动应用，并等待应用结束
 ///
 /// - `depend`：按数组顺序启动，每个都需就绪后才启动下一个
@@ -608,6 +639,9 @@ pub fn run(
     output: std::env::var_os("WIN_APPIMG_TEST_STARTUP_TRACE"),
     marks: Vec::with_capacity(8),
   };
+  let mut memfs_root = None;
+  let direct_upper = std::env::var_os("WIN_APPIMG_TEST_DIRECT_UPPER").as_deref()
+    == Some(std::ffi::OsStr::new("1"));
   for dep in depend {
     let component = match dep.name.as_str() {
       "DwarFS" => "dwarfs",
@@ -615,8 +649,28 @@ pub fn run(
       "MemFS" => "memfs",
       _ => "other",
     };
+    // Count root resolution in the startup total (after MemFS readiness, before OverlayFS spawn).
+    let direct_program;
+    let program = if direct_upper && component == "overlay" {
+      let root = memfs_root.ok_or_else(|| LauncherError::DependStart("MemFS root".into(), 123))?;
+      let real = direct_memfs_root(root)
+        .map_err(|code| LauncherError::DependStart("MemFS volume path".into(), code))?;
+      let mut args = dep.program.args.clone();
+      let at = args.iter().position(|arg| arg == "-u")
+        .filter(|at| *at + 1 < args.len())
+        .ok_or_else(|| LauncherError::DependStart("OverlayFS -u".into(), 87))?;
+      args[at + 1] = real;
+      direct_program = Program {
+        path: dep.program.path.clone(),
+        args,
+        workdir: dep.program.workdir.clone(),
+      };
+      &direct_program
+    } else {
+      &dep.program
+    };
     trace.mark(component, "start");
-    match waiter.spawn(&dep.name, &dep.program, console) {
+    match waiter.spawn(&dep.name, program, console) {
       Ok(c) => c,
       Err(code) => {
         return Err(LauncherError::DependStart(dep.name.clone(), code));
@@ -624,6 +678,7 @@ pub fn run(
     };
     depend_wait(&waiter, dep)?;
     trace.mark(component, "ready");
+    if component == "memfs" { memfs_root = Some(dep.target.as_path()); }
   }
 
   // 启动应用进程，并记录其完成键用于区分是应用还是依赖退出

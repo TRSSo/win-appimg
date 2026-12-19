@@ -15,6 +15,9 @@ public static class StartupTracePath
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint size, uint flags);
 
+    [DllImport("kernel32.dll")]
+    public static extern uint GetLogicalDrives();
+
     public static string NtName(string path)
     {
         using (var file = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero))
@@ -27,8 +30,8 @@ public static class StartupTracePath
     }
 }
 '@
-$arms = @('write-temp', 'write-memory', 'write-memory-batch')
-$repetitions = 18
+$arms = @('write-memory', 'write-memory-direct')
+$repetitions = 16
 $settingsRoot = Join-Path $PSScriptRoot 'benchmark-settings'
 $directFixture = Join-Path $PSScriptRoot 'benchmark-direct'
 foreach ($mode in $arms) {
@@ -39,12 +42,13 @@ foreach ($mode in $arms) {
 
 function Measure-Startup([string] $Mode) {
     $isMemory = $Mode -ne 'write-temp'
-    $batch = $Mode -eq 'write-memory-batch'
+    $directUpper = $Mode -eq 'write-memory-direct'
+    $driveMask = [StartupTracePath]::GetLogicalDrives()
     $package = if ($isMemory) { 'write-memory' } else { 'write-temp' }
     $program = Join-Path $PSScriptRoot "benchmark-$package.exe"
     $info = [Diagnostics.ProcessStartInfo]::new($program)
     $info.WorkingDirectory = $PSScriptRoot
-    $info.Environment['WIN_APPIMG_TEST_BATCH_UPPER'] = if ($batch) { '1' } else { '0' }
+    $info.Environment['WIN_APPIMG_TEST_DIRECT_UPPER'] = if ($directUpper) { '1' } else { '0' }
     $trace = Join-Path $env:TEMP 'launch-phase.csv'
     if (Test-Path -LiteralPath $trace) { Remove-Item -LiteralPath $trace }
     $info.Environment['WIN_APPIMG_TEST_STARTUP_TRACE'] = $trace
@@ -107,18 +111,39 @@ function Measure-Startup([string] $Mode) {
         $app = [Diagnostics.Process]::GetProcessById($pidSeen)
         $null = $app.Handle
         $ovl = $children | Where-Object Name -eq 'ovlfs.exe'
-        if (($ovl.CommandLine -match '(?:^|\s)--batch-upper-parents(?:\s|$)') -ne $batch) {
-            throw "OverlayFS option did not match $Mode."
+        $mem = $children | Where-Object Name -eq 'memfs-x64.exe'
+        if ($mem.CommandLine -notmatch '(?:^|\s)-m\s+([A-Za-z0-9_-]{6})(?:\s|$)') {
+            throw 'MemFS was not mounted to a relative directory.'
         }
-        if ($ovl.CommandLine -notmatch '(?:^|\s)-l\s+([A-Za-z0-9_-]+)\s+-u\s+([A-Za-z0-9_-]+)(?:\s|$)') {
+        $upperRoot = Join-Path $session $Matches[1]
+        if ($ovl.CommandLine -notmatch '(?:^|\s)-l\s+([A-Za-z0-9_-]+)\s+-u\s+(\S+)(?:\s|$)') {
             throw "Unexpected OverlayFS lower/upper args for $Mode."
         }
         $lowerRoot = Join-Path $session $Matches[1]
-        $upperRoot = Join-Path $session $Matches[2]
+        $upperArg = $Matches[2]
+        $upperNt = [StartupTracePath]::NtName($upperRoot)
+        if (!$upperNt) { throw 'Could not confirm the upper NT device identity.' }
+        $expectedUpper = if ($directUpper) { '\\?\GLOBALROOT' + $upperNt.TrimEnd('\') + '\' } else { Split-Path -Leaf $upperRoot }
+        if ($upperArg -ine $expectedUpper -or [StartupTracePath]::GetLogicalDrives() -ne $driveMask) {
+            throw "Unexpected upper path or new drive letter for $Mode."
+        }
+        # Validate create/rename/read/delete after the timing window, including backing-layer identity.
+        $first = Join-Path $root 'direct-upper-probe.tmp'
+        $second = Join-Path $root 'direct-upper-renamed.tmp'
+        $backing = Join-Path $upperRoot 'direct-upper-renamed.tmp'
+        [IO.File]::WriteAllText($first, 'upper diagnostic')
+        [IO.File]::Move($first, $second)
+        if ([IO.File]::ReadAllText($second) -cne 'upper diagnostic' -or
+            [IO.File]::ReadAllText($backing) -cne 'upper diagnostic' -or
+            [IO.File]::Exists((Join-Path $lowerRoot 'direct-upper-renamed.tmp'))) {
+            throw 'Writes did not reach the intended MemFS upper.'
+        }
+        [IO.File]::Delete($second)
+        if ([IO.File]::Exists($second) -or [IO.File]::Exists($backing)) { throw 'Mounted delete did not reach the upper.' }
         $traceWindow = @{
             upper = $upperRoot
             lower = $lowerRoot
-            upperNt = [StartupTracePath]::NtName($upperRoot)
+            upperNt = $upperNt
             lowerNt = [StartupTracePath]::NtName($lowerRoot)
             mode = $Mode
             fromTicks = $app.StartTime.ToUniversalTime().Ticks
