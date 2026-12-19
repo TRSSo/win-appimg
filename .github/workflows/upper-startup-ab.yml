@@ -1,7 +1,7 @@
-name: Windows MemFS directory versus drive I/O
+name: Windows OverlayFS cross-layer close timing
 on:
   push:
-    branches: [test/windows-memfs-mount-probe]
+    branches: [test/windows-overlay-close-order]
 permissions:
   contents: read
 jobs:
@@ -14,6 +14,12 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: TRSSo/WinFsp-OverlayFS
+          ref: 085f4c2d911016783546ac10afb87bd48de76015
+          path: overlay-source
+          persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@v2
       - name: Build and prepare the original dependency bundle
         shell: pwsh
@@ -24,6 +30,6 @@ jobs:
           if ($LASTEXITCODE) { throw 'Packer setup failed.' }
       - name: Build test-only ETW collector
         run: dotnet build test/windows/startup-fileio -c Release -o target/startup-fileio
-      - name: Compare MemFS paths under a standard account
+      - name: Trace the mount write and direct backing read under a standard account
         shell: pwsh
-        run: ./test/windows/memfs-mount-probe.ps1 -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -TraceCollector target/startup-fileio/startup-fileio.dll -Replica ${{ matrix.replica }}
+        run: ./test/windows/overlay-close-probe.ps1 -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -TraceCollector target/startup-fileio/startup-fileio.dll -Replica ${{ matrix.replica }} -OverlaySource overlay-source

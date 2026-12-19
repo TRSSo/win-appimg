@@ -22,128 +22,68 @@ if (args.Length == 4 && args[0] == "capture")
 }
 if (args.Length != 3 || args[0] != "analyze") throw new ArgumentException("Expected capture or analyze.");
 
-var windows = File.ReadLines(args[2]).Select(line => JsonSerializer.Deserialize<Window>(line)!).ToArray();
-if (windows.Length == 0) throw new InvalidDataException("No successful measured launches.");
-var byPid = new Dictionary<int, List<Bucket>>();
-var buckets = new List<Bucket>();
-foreach (var sample in windows)
-{
-    foreach (var (role, pid) in new[] { ("app", sample.app), ("overlay", sample.overlay), ("dwarfs", sample.dwarfs), ("memfs", sample.memfs) })
-    {
-        if (pid <= 0) continue;
-        var bucket = new Bucket(sample, role);
-        if (!byPid.TryGetValue(pid, out var entries)) byPid[pid] = entries = [];
-        entries.Add(bucket);
-        buckets.Add(bucket);
-    }
-}
-Bucket? Find(TraceEvent e)
-{
-    long ticks = e.TimeStamp.ToUniversalTime().Ticks;
-    return byPid.TryGetValue(e.ProcessID, out var items)
-        ? items.FirstOrDefault(b => ticks >= b.Window.fromTicks && ticks <= b.Window.untilTicks)
-        : null;
-}
-var pending = new Dictionary<ulong, Pending>();
-void Start(TraceEvent e, ulong irp, string operation, int bytes, string? path)
-{
-    // Unrelated initiations invalidate a stale entry if Windows reuses an IRP address.
-    pending.Remove(irp);
-    var bucket = Find(e);
-    if (bucket is null) return;
-    var entry = bucket.Ops[operation];
-    entry.Count++;
-    entry.RequestedBytes += Math.Max(0, bytes);
-    var group = operation == "open" ? ClassifyPath(bucket.Window, path) : "";
-    if (operation == "open")
-    {
-        if (!bucket.OpenPath.TryGetValue(group, out var category))
-            bucket.OpenPath[group] = category = new Operation();
-        category.Count++;
-    }
-    if (irp != 0) pending[irp] = new(bucket, operation, e.TimeStampRelativeMSec,
-        Path.GetFileName(path ?? "").ToLowerInvariant(), group);
-}
-string ClassifyPath(Window w, string? raw)
-{
-    if (string.IsNullOrEmpty(raw)) return "unnamed";
-    var name = raw.Replace('/', '\\');
-    if (name.StartsWith(@"\\?\") || name.StartsWith(@"\??\")) name = name[4..];
-    foreach (var (role, root) in new[] { ("upper", w.upperNt), ("upper", w.upper), ("lower", w.lowerNt), ("lower", w.lower) })
-    {
-        var prefix = root?.TrimEnd('\\');
-        if (string.IsNullOrEmpty(prefix)) continue;
-        if (name.Equals(prefix, StringComparison.OrdinalIgnoreCase)) return role + ":<root>";
-        if (name.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase))
-        {
-            var relative = name[(prefix.Length + 1)..].TrimEnd('\\').ToLowerInvariant();
-            if (relative == "plugins" || (relative.StartsWith("plugins\\") && relative.Count(x => x == '\\') == 1 && !Path.HasExtension(relative)))
-                return role + ":plugins-dir";
-            return role + ":" + (relative.EndsWith(".dll") ? "dll" : relative == "probe.txt" ? "probe" : "other");
-        }
-    }
-    var leaf = Path.GetFileName(name).ToLowerInvariant();
-    return leaf is "plugins" or "mimetools" or "nppconverter" or "nppexport" ? "unmapped:plugins-dir-name" : "unmapped:other";
-}
+var attempts = File.ReadLines(args[2]).Select(x => JsonSerializer.Deserialize<Attempt>(x)!).ToArray();
+var names = attempts.ToDictionary(x => x.name, StringComparer.OrdinalIgnoreCase);
+var openIrps = new Dictionary<ulong, Open>();
+var observations = new Dictionary<string, List<Open>>(StringComparer.OrdinalIgnoreCase);
+var objects = new Dictionary<ulong, string>();
+var cleanup = new Dictionary<ulong, List<long>>();
+var writes = new Dictionary<string, List<(ulong Obj, int Pid, long At)>>(StringComparer.OrdinalIgnoreCase);
+static long Time(TraceEvent e) => e.TimeStamp.ToUniversalTime().Ticks;
 using var source = new ETWTraceEventSource(args[1]);
-source.Kernel.FileIOCreate += e => Start(e, e.IrpPtr, "open", 0, e.FileName);
-source.Kernel.FileIORead += e => Start(e, e.IrpPtr, "read", e.IoSize, e.FileName);
-source.Kernel.FileIOWrite += e => Start(e, e.IrpPtr, "write", e.IoSize, e.FileName);
-source.Kernel.FileIOQueryInfo += e => Start(e, e.IrpPtr, "query", 0, e.FileName);
-source.Kernel.FileIODirEnum += e => Start(e, e.IrpPtr, "enum", 0, e.DirectoryName);
-source.Kernel.ImageLoad += e => { if (Find(e) is { } b) b.Images++; };
+source.Kernel.FileIOCreate += e =>
+{
+    openIrps.Remove(e.IrpPtr);
+    var leaf = Path.GetFileName(e.FileName ?? "");
+    if (!names.ContainsKey(leaf)) return;
+    openIrps[e.IrpPtr] = new(leaf, e.ProcessID, e.FileObject, Time(e), (int)e.CreateDisposition, (int)e.ShareAccess);
+};
 source.Kernel.FileIOOperationEnd += e =>
 {
-    if (!pending.Remove(e.IrpPtr, out var p) || e.TimeStamp.ToUniversalTime().Ticks > p.Bucket.Window.untilTicks) return;
-    var elapsed = e.TimeStampRelativeMSec - p.Start;
-    if (elapsed < 0) return;
-    var t = p.Bucket.Ops[p.Operation];
-    t.Completed++;
-    t.Ms += elapsed;
-    if (e.NtStatus < 0) t.Errors++;
-    if (e.NtStatus == 0x104 || e.NtStatus == 0x118) t.Reparse++;
-    if (p.Operation == "open" && p.Bucket.OpenPath.TryGetValue(p.Group, out var group))
-    {
-        group.Completed++;
-        group.Ms += elapsed;
-        if (e.NtStatus < 0) group.Errors++;
-        if (e.NtStatus == 0x104 || e.NtStatus == 0x118) group.Reparse++;
-    }
-    if (p.Path.Length > 0)
-    {
-        var key = (p.Operation, p.Path);
-        p.Bucket.Paths[key] = p.Bucket.Paths.GetValueOrDefault(key) + elapsed;
-    }
+    if (!openIrps.Remove(e.IrpPtr, out var x)) return;
+    x.Status = e.NtStatus;
+    if (!observations.TryGetValue(x.Name, out var list)) observations[x.Name] = list = [];
+    list.Add(x);
+    if (x.Status == 0 && x.Obj != 0) objects[x.Obj] = x.Name;
+};
+source.Kernel.FileIOWrite += e =>
+{
+    var leaf = Path.GetFileName(e.FileName ?? "");
+    if (!names.ContainsKey(leaf) && !objects.TryGetValue(e.FileObject, out leaf)) return;
+    if (!writes.TryGetValue(leaf, out var list)) writes[leaf] = list = [];
+    list.Add((e.FileObject, e.ProcessID, Time(e)));
+};
+source.Kernel.FileIOCleanup += e =>
+{
+    if (!objects.ContainsKey(e.FileObject)) return;
+    if (!cleanup.TryGetValue(e.FileObject, out var list)) cleanup[e.FileObject] = list = [];
+    list.Add(Time(e));
 };
 source.Process();
 Console.WriteLine("ETW_LOST " + source.EventsLost);
-if (source.EventsLost != 0) throw new InvalidDataException("ETW dropped events; do not compare this trace.");
-foreach (var b in buckets)
+if (source.EventsLost != 0 || attempts.Length != 1600) throw new InvalidDataException("Incomplete capture.");
+foreach (var group in attempts.GroupBy(x => x.mode))
+    Console.WriteLine("SHARE_SUMMARY " + JsonSerializer.Serialize(new { mode = group.Key, n = group.Count(), errors32 = group.Count(x => x.code == 32) }));
+foreach (var a in attempts.Where(x => x.code == 32))
 {
-    Console.WriteLine("FILEIO " + JsonSerializer.Serialize(new {
-        b.Window.mode, b.Window.round, b.Role, b.Images, b.Ops, b.OpenPath,
-        Top = b.Paths.OrderByDescending(p => p.Value).Take(6)
-            .Select(p => new { Op = p.Key.Item1, Path = p.Key.Item2, Ms = p.Value })
+    var opens = observations.GetValueOrDefault(a.name) ?? [];
+    var error = opens.FirstOrDefault(x => x.Pid == a.pid && x.Status == unchecked((int)0xc0000043)
+        && x.At >= a.read - TimeSpan.TicksPerMillisecond && x.At <= a.stop + TimeSpan.TicksPerMillisecond);
+    int writer = a.mode == "overlay" ? a.overlay : a.pid;
+    var matched = (writes.GetValueOrDefault(a.name) ?? []).Where(w => w.Pid == writer && w.At <= a.read + TimeSpan.TicksPerMillisecond)
+        .OrderByDescending(w => w.At).FirstOrDefault();
+    var cleaned = matched.Obj == 0 ? 0 : (cleanup.GetValueOrDefault(matched.Obj) ?? []).Where(t => t >= matched.At).DefaultIfEmpty().Min();
+    var writerOpen = opens.LastOrDefault(x => x.Obj == matched.Obj && x.Pid == writer && x.Status == 0 && x.At <= matched.At);
+    Console.WriteLine("SHARE_ERROR " + JsonSerializer.Serialize(new {
+        a.name, a.mode,
+        errorEtw = error is not null, matchedWriter = writerOpen is not null, cleanupFound = cleaned != 0,
+        cleanupAfterFailedOpenUs = cleaned != 0 && error is not null ? (cleaned - error.At) / 10.0 : (double?)null,
+        writerShare = writerOpen?.Share, readerShare = error?.Share, writerDisposition = writerOpen?.Disposition,
+        otherSuccessfulOpenPids = opens.Where(x => x.Status == 0 && x.At <= a.stop && x.Pid != writer && x.Pid != a.pid).Select(x => x.Pid).Distinct()
     }));
 }
-
-record Window(string mode, int round, long fromTicks, long untilTicks, int app, int overlay, int dwarfs, int memfs, string upper, string lower, string upperNt, string lowerNt);
-record Pending(Bucket Bucket, string Operation, double Start, string Path, string Group);
-class Bucket(Window window, string role)
+record Attempt(string name, string mode, int pid, int overlay, long start, long read, long stop, int code);
+record Open(string Name, int Pid, ulong Obj, long At, int Disposition, int Share)
 {
-    public Window Window { get; } = window;
-    public string Role { get; } = role;
-    public int Images;
-    public Dictionary<string, Operation> Ops { get; } = new[] {"open", "read", "query", "enum", "write"}.ToDictionary(x => x, _ => new Operation());
-    public Dictionary<string, Operation> OpenPath { get; } = [];
-    public Dictionary<(string, string), double> Paths { get; } = [];
-}
-class Operation
-{
-    public int Count { get; set; }
-    public int Completed { get; set; }
-    public int Errors { get; set; }
-    public int Reparse { get; set; }
-    public long RequestedBytes { get; set; }
-    public double Ms { get; set; }
+    public int Status { get; set; }
 }
