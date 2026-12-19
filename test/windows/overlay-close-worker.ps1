@@ -71,7 +71,7 @@ try {
     $null = [CrossLayerProbe]::Run($seed, (Join-Path $outMounted 'warm-overlay.txt'), (Join-Path $outUpper 'warm-overlay.txt'))
     $null = [CrossLayerProbe]::Run('', (Join-Path $outUpper 'warm-direct.txt'), (Join-Path $outUpper 'warm-direct.txt'))
     $same = 0; $cross = 0
-    for ($i = 0; $i -lt 800; $i++) {
+    for ($i = 0; $i -lt 3200; $i++) {
         $modes = if (($i + $Replica) % 2 -eq 0) { @('overlay','direct') } else { @('direct','overlay') }
         foreach ($mode in $modes) {
             $leaf = "share-$mode-$i.txt"
@@ -87,7 +87,7 @@ try {
     }
     if ([IO.Directory]::GetFiles((Join-Path $lower 'open-lookup')).Count -ne 1) { throw 'Lower changed.' }
     $records | ForEach-Object { $_ | ConvertTo-Json -Compress } | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'share-attempts.jsonl') -Encoding utf8
-    "DwarFS/MemFS, 800 reads per arm: OverlayFS=$cross sharing violations, direct MemFS=$same." |
+    "DwarFS/MemFS, 3200 reads per arm: OverlayFS=$cross sharing violations, direct MemFS=$same." |
         Set-Content -LiteralPath (Join-Path $PSScriptRoot 'result.md')
 } finally {
     for ($i = $processes.Count - 1; $i -ge 0; $i--) {
