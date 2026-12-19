@@ -102,6 +102,12 @@ try {
         }
     } finally { Pop-Location }
     & (Join-Path $PSScriptRoot 'build-overlay-open-trace.ps1') $OverlaySource (Join-Path $packages 'ovlfs.exe') $work
+    # The test executable lives outside WinFsp/bin, unlike the bundled one.
+    # Use the same installed DLL from the original bundle's install.cmd.
+    $winfspBin = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'WinFsp\bin'
+    $winfspDll = Join-Path $winfspBin 'winfsp-x64.dll'
+    if (!(Test-Path -LiteralPath $winfspDll -PathType Leaf)) { throw "Installed WinFsp DLL missing: $winfspDll" }
+    Copy-Item -LiteralPath $winfspDll -Destination $packages
     $info.ArgumentList.Add('-Phase')
     $info.ArgumentList.Add('benchmark')
     $etl = Join-Path $work 'capture.etl'
