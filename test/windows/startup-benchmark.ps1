@@ -48,6 +48,10 @@ function Measure-Startup([string] $Mode) {
     $program = Join-Path $PSScriptRoot "benchmark-$package.exe"
     $info = [Diagnostics.ProcessStartInfo]::new($program)
     $info.WorkingDirectory = $PSScriptRoot
+    $info.Environment['WIN_APPIMG_TEST_OVLFS_PATH'] = Join-Path $PSScriptRoot 'ovlfs.exe'
+    $overlayError = Join-Path $env:TEMP 'overlay-error.txt'
+    if (Test-Path -LiteralPath $overlayError) { Remove-Item -LiteralPath $overlayError }
+    $info.Environment['WIN_APPIMG_TEST_OVLFS_ERROR'] = $overlayError
     $info.Environment['WIN_APPIMG_TEST_DIRECT_UPPER'] = if ($directUpper) { '1' } else { '0' }
     $trace = Join-Path $env:TEMP 'launch-phase.csv'
     if (Test-Path -LiteralPath $trace) { Remove-Item -LiteralPath $trace }
@@ -74,7 +78,8 @@ function Measure-Startup([string] $Mode) {
                 $detail = Get-Content -LiteralPath $errorFile -Raw
                 if ($detail) {
                     $partial = if (Test-Path -LiteralPath $trace) { (Get-Content -LiteralPath $trace) -join '; ' } else { 'none' }
-                    throw "Launcher reported ${detail}; phase trace: $partial"
+                    $overlayDetail = if (Test-Path -LiteralPath $overlayError) { Get-Content -LiteralPath $overlayError -Raw } else { 'none' }
+                    throw "Launcher reported ${detail}; OverlayFS: $overlayDetail; phase trace: $partial"
                 }
             }
             if ($launcher.HasExited) { throw "$Mode exited before the document was ready." }

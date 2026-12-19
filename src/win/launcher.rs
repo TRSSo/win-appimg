@@ -283,7 +283,8 @@ impl Launcher<'_> {
       name: "OverlayFS".to_string(),
       target: ovlfs_path.clone(),
       program: Program {
-        path: depend_path.ovlfs_path.to_string_lossy().to_string(),
+        path: env::var("WIN_APPIMG_TEST_OVLFS_PATH")
+          .unwrap_or_else(|_| depend_path.ovlfs_path.to_string_lossy().to_string()),
         args: {
           let mut args = vec![
             "-l".to_string(),

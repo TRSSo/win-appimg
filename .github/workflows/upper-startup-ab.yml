@@ -14,6 +14,12 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: TRSSo/WinFsp-OverlayFS
+          ref: b60eb224ff51dfed8621e45e02368ee9eebbb703
+          path: overlay-source
+          persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@v2
       - name: Build instrumented launcher
         shell: pwsh
@@ -26,4 +32,4 @@ jobs:
         run: dotnet build test/windows/startup-fileio -c Release -o target/startup-fileio
       - name: Compare the writable layers under a standard account
         shell: pwsh
-        run: ./test/windows/upper-startup-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -TraceCollector target/startup-fileio/startup-fileio.dll
+        run: ./test/windows/upper-startup-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -TraceCollector target/startup-fileio/startup-fileio.dll -OverlaySource overlay-source

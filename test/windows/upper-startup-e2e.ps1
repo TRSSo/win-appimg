@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)] [string] $Cli,
     [Parameter(Mandatory)] [string] $DependImage,
     [Parameter(Mandatory)] [string] $CargoArtifacts,
-    [Parameter(Mandatory)] [string] $TraceCollector
+    [Parameter(Mandatory)] [string] $TraceCollector,
+    [Parameter(Mandatory)] [string] $OverlaySource
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -100,6 +101,9 @@ try {
             throw "Packaged install.cmd failed: $LASTEXITCODE"
         }
     } finally { Pop-Location }
+    & (Join-Path $PSScriptRoot 'build-overlay-direct-upper.ps1') $OverlaySource (Join-Path $packages 'ovlfs.exe') $work
+    $winfspBin = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'WinFsp\bin'
+    Copy-Item -LiteralPath (Join-Path $winfspBin 'winfsp-x64.dll') -Destination $packages
     $info.ArgumentList.Add('-Phase')
     $info.ArgumentList.Add('benchmark')
     $etl = Join-Path $work 'capture.etl'
