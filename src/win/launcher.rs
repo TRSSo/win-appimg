@@ -14,12 +14,15 @@ use crate::{
   win::{
     depend::{DependPath, check_depend, extract_depend, install_depend, uninstall_depend},
     dialog,
-    launch::{Depend, LauncherError, OverlayBacking, Program, run},
+    launch::{Depend, LauncherError, Program, ProgramArg, run},
   },
   yesno, yesnocancel,
 };
 use tempfile::TempDir;
-use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows_sys::Win32::{
+  Storage::FileSystem::{FILE_ADD_FILE, FILE_READ_ATTRIBUTES},
+  System::Threading::CREATE_NO_WINDOW,
+};
 
 include_lang!();
 
@@ -111,7 +114,7 @@ impl Launcher<'_> {
     match run(
       &Program {
         path: exe_path,
-        args: exe_args,
+        args: exe_args.into_iter().map(ProgramArg::from).collect(),
         workdir: exe_workdir,
       },
       &self.depend,
@@ -203,31 +206,29 @@ impl Launcher<'_> {
     };
 
     let workdir = Some(self.tempdir.path().to_string_lossy().to_string());
-    let dwarfs_path_name = tempname(6);
-    let dwarfs_path = self.tempdir.path().join(&dwarfs_path_name);
+    let dwarfs_path = self.tempdir.path().join(tempname(6));
 
     self.depend.clear();
     self.depend.push(Depend {
       name: "DwarFS".to_string(),
       target: dwarfs_path.clone(),
-      overlay_backing: None,
       program: Program {
         path: depend_path.dwarfs_path.to_string_lossy().to_string(),
         args: vec![
-          self.path.to_string_lossy().to_string(),
-          dwarfs_path_name.clone(),
-          "-o".to_string(),
+          ProgramArg::Path(self.path.to_path_buf()),
+          ProgramArg::Path(dwarfs_path.clone()),
+          "-o".into(),
           format!(
             "case_insensitive,uid=-1,gid=-1,offset={},imagesize={}",
             self.payload.image.offset, self.payload.image.length
-          ),
+          )
+          .into(),
         ],
         workdir: workdir.clone(),
       },
     });
 
-    let mut memory_upper = None;
-    let path = match self.payload.exe_writable {
+    let upper = match self.payload.exe_writable {
       WritableType::Save => {
         let name = self
           .path
@@ -239,63 +240,60 @@ impl Launcher<'_> {
         if !path.exists() {
           fs::create_dir(&path)?
         }
-        path.to_string_lossy().to_string()
+        ProgramArg::Path(path)
       }
 
       WritableType::Temp => {
-        let name = tempname(6);
-        let path = self.tempdir.path().join(&name);
+        let path = self.tempdir.path().join(tempname(6));
         fs::create_dir(&path)?;
-        name
+        ProgramArg::Path(path)
       }
 
       WritableType::Memory => {
-        let name = tempname(6);
-        let path = self.tempdir.path().join(&name);
+        let path = self.tempdir.path().join(tempname(6));
         self.depend.push(Depend {
           name: "MemFS".to_string(),
           target: path.clone(),
-          overlay_backing: None,
           program: Program {
             path: depend_path.memfs_path.to_string_lossy().to_string(),
             args: vec![
-              "-i".to_string(),
-              "-n".to_string(),
-              65_536.to_string(),
-              "-s".to_string(),
-              (256 * 1024 * 1024).to_string(),
-              "-m".to_string(),
-              name.clone(),
+              "-i".into(),
+              "-n".into(),
+              65_536.to_string().into(),
+              "-s".into(),
+              (256 * 1024 * 1024).to_string().into(),
+              "-m".into(),
+              ProgramArg::Path(path.clone()),
             ],
             workdir: workdir.clone(),
           },
         });
-        memory_upper = Some(path);
-        name
+        ProgramArg::FollowMount {
+          path,
+          access: FILE_READ_ATTRIBUTES | FILE_ADD_FILE,
+        }
       }
 
       WritableType::None => return Ok(dwarfs_path),
     };
 
-    let ovlfs_path_name = tempname(6);
-    let ovlfs_path = self.tempdir.path().join(&ovlfs_path_name);
+    let ovlfs_path = self.tempdir.path().join(tempname(6));
 
     self.depend.push(Depend {
       name: "OverlayFS".to_string(),
       target: ovlfs_path.clone(),
-      overlay_backing: Some(OverlayBacking {
-        lower: dwarfs_path,
-        memory_upper,
-      }),
       program: Program {
         path: depend_path.ovlfs_path.to_string_lossy().to_string(),
         args: vec![
-          "-l".to_string(),
-          dwarfs_path_name,
-          "-u".to_string(),
-          path,
-          "-m".to_string(),
-          ovlfs_path_name,
+          "-l".into(),
+          ProgramArg::FollowMount {
+            path: dwarfs_path,
+            access: FILE_READ_ATTRIBUTES,
+          },
+          "-u".into(),
+          upper,
+          "-m".into(),
+          ProgramArg::Path(ovlfs_path.clone()),
         ],
         workdir: workdir.clone(),
       },

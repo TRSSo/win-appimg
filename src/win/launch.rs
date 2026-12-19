@@ -1,8 +1,9 @@
 use std::{
   borrow::Cow,
+  ffi::{OsStr, OsString},
   fmt::Display,
   fs,
-  os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
+  os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
   path::{Path, PathBuf},
   ptr::{null, null_mut},
   sync::{Arc, Mutex, OnceLock, Weak},
@@ -17,8 +18,8 @@ use windows_sys::{
       TRUE, WAIT_OBJECT_0, WAIT_TIMEOUT, WIN32_ERROR,
     },
     Storage::FileSystem::{
-      FILE_ADD_FILE, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
-      FILE_SHARE_READ, FILE_SHARE_WRITE, GetFinalPathNameByHandleW, VOLUME_NAME_NT,
+      FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+      GetFinalPathNameByHandleW, VOLUME_NAME_NT,
     },
     System::{
       Console::{
@@ -178,14 +179,46 @@ extern "system" fn console_ctrl_handler(ctrl_type: u32) -> BOOL {
   }
 }
 
+/// 普通参数、原样传递的路径，或启动时尝试解析卷根的挂载路径。
+#[cfg_attr(debug_assertions, derive(Debug))]
+pub enum ProgramArg {
+  Text(String),
+  Path(PathBuf),
+  FollowMount { path: PathBuf, access: u32 },
+}
+
+impl From<String> for ProgramArg {
+  fn from(value: String) -> Self {
+    Self::Text(value)
+  }
+}
+
+impl From<&str> for ProgramArg {
+  fn from(value: &str) -> Self {
+    Self::Text(value.to_string())
+  }
+}
+
+impl ProgramArg {
+  fn resolve(&self) -> Cow<'_, OsStr> {
+    match self {
+      Self::Text(value) => Cow::Borrowed(OsStr::new(value)),
+      Self::Path(path) => Cow::Borrowed(path.as_os_str()),
+      Self::FollowMount { path, access } => match resolve_winfsp_root(path, *access) {
+        Some(root) => Cow::Owned(OsString::from(root)),
+        None => Cow::Borrowed(path.as_os_str()),
+      },
+    }
+  }
+}
+
 /// 待启动的程序
-#[derive(Clone)]
 #[cfg_attr(debug_assertions, derive(Debug))]
 pub struct Program {
   /// 程序路径
   pub path: String,
   /// 命令行参数
-  pub args: Vec<String>,
+  pub args: Vec<ProgramArg>,
   /// 工作目录，`None` 表示继承当前进程的工作目录
   pub workdir: Option<String>,
 }
@@ -198,44 +231,6 @@ pub struct Depend {
   pub target: PathBuf,
   /// 依赖程序
   pub program: Program,
-  /// OverlayFS 的后端目录：等依赖就绪后再尝试解析卷根。
-  pub(crate) overlay_backing: Option<OverlayBacking>,
-}
-
-pub(crate) struct OverlayBacking {
-  pub(crate) lower: PathBuf,
-  pub(crate) memory_upper: Option<PathBuf>,
-}
-
-impl Depend {
-  fn program_for_start(&self) -> Cow<'_, Program> {
-    let Some(backing) = &self.overlay_backing else {
-      return Cow::Borrowed(&self.program);
-    };
-    let roots = [
-      ("-l", Some(backing.lower.as_path()), FILE_READ_ATTRIBUTES),
-      (
-        "-u",
-        backing.memory_upper.as_deref(),
-        FILE_READ_ATTRIBUTES | FILE_ADD_FILE,
-      ),
-    ];
-    let mut program = None;
-    for (flag, mount, access) in roots {
-      let index = self
-        .program
-        .args
-        .windows(2)
-        .position(|pair| pair[0] == flag);
-      let Some(index) = index else {
-        continue;
-      };
-      if let Some(root) = mount.and_then(|path| resolve_winfsp_root(path, access)) {
-        program.get_or_insert_with(|| self.program.clone()).args[index + 1] = root;
-      }
-    }
-    program.map_or(Cow::Borrowed(&self.program), Cow::Owned)
-  }
 }
 
 /// 一个已启动并加入 Job 的子进程
@@ -289,14 +284,15 @@ impl Child {
 /// 按 Windows 命令行规则为单个参数加引号，返回不含结尾 NUL 的 UTF-16 码元
 ///
 /// 仅在参数包含空格、制表符或引号时加引号；反斜杠只在其后紧跟引号时才是转义符。
-fn quote_arg(arg: &str) -> Vec<u16> {
+fn quote_arg(arg: impl AsRef<OsStr>) -> Vec<u16> {
+  let arg = arg.as_ref();
   // 空参数必须变成 ""
   if arg.is_empty() {
     return vec!['"' as u16, '"' as u16];
   }
   // 是否需要加引号
-  if !arg.chars().any(|c| matches!(c, ' ' | '\t' | '"')) {
-    return arg.encode_utf16().collect();
+  if !arg.encode_wide().any(|c| matches!(c, 0x20 | 0x09 | 0x22)) {
+    return arg.encode_wide().collect();
   }
 
   let mut out = Vec::with_capacity(arg.len() + 2);
@@ -306,7 +302,7 @@ fn quote_arg(arg: &str) -> Vec<u16> {
   const BS: u16 = '\\' as u16;
   const QUOTE: u16 = '"' as u16;
 
-  for c in arg.encode_utf16() {
+  for c in arg.encode_wide() {
     match c {
       BS => {
         bs += 1;
@@ -342,11 +338,11 @@ fn quote_arg(arg: &str) -> Vec<u16> {
 /// 拼装 `CreateProcessW` 需要的完整命令行，返回以 NUL 结尾的 UTF-16 码元
 ///
 /// 程序路径与各参数都会独立加引号后以空格分隔。
-pub fn cmd_wide(path: &str, args: &[String]) -> Vec<u16> {
+pub fn cmd_wide(path: &str, args: &[ProgramArg]) -> Vec<u16> {
   let mut cmd = quote_arg(path);
   for arg in args {
     cmd.push(b' ' as u16);
-    cmd.extend(quote_arg(arg));
+    cmd.extend(quote_arg(arg.resolve()));
   }
   cmd.push(0);
   cmd
@@ -681,7 +677,7 @@ pub fn run(
 
   // 启动依赖进程
   for dep in depend {
-    match waiter.spawn(&dep.name, &dep.program_for_start(), console) {
+    match waiter.spawn(&dep.name, &dep.program, console) {
       Ok(c) => c,
       Err(code) => {
         return Err(LauncherError::DependStart(dep.name.clone(), code));
@@ -807,13 +803,13 @@ mod tests {
 
   #[test]
   fn cmd_wide_joins_arguments_with_space() {
-    let cmd = cmd_wide("app.exe", &["one".to_string(), "two".to_string()]);
+    let cmd = cmd_wide("app.exe", &["one".into(), "two".into()]);
     assert_eq!(u16_to_string(&cmd), "app.exe one two");
   }
 
   #[test]
   fn cmd_wide_quotes_each_part_independently() {
-    let cmd = cmd_wide("my app.exe", &["a b".to_string(), "".to_string()]);
+    let cmd = cmd_wide("my app.exe", &["a b".into(), "".into()]);
     assert_eq!(u16_to_string(&cmd), "\"my app.exe\" \"a b\" \"\"");
   }
 
@@ -866,22 +862,22 @@ mod tests {
   }
 
   #[test]
-  fn direct_upper_falls_back_when_mount_is_not_a_winfsp_device() {
+  fn follow_mount_keeps_original_path_if_no_device_root_is_available() {
     let root = tempfile::tempdir().unwrap();
-    let dep = Depend {
-      name: "OverlayFS".into(),
-      target: root.path().join("view"),
-      program: Program {
-        path: "ovlfs.exe".into(),
-        args: vec!["-l".into(), "lower".into(), "-u".into(), "upper".into()],
-        workdir: None,
-      },
-      overlay_backing: Some(OverlayBacking {
-        lower: root.path().to_path_buf(),
-        memory_upper: Some(root.path().to_path_buf()),
-      }),
-    };
-    assert!(matches!(dep.program_for_start(), Cow::Borrowed(_)));
+    for path in [root.path().to_path_buf(), root.path().join("missing")] {
+      let arg = ProgramArg::FollowMount {
+        path: path.clone(),
+        access: windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+      };
+      assert!(matches!(arg.resolve(), Cow::Borrowed(value) if value == path.as_os_str()));
+    }
+  }
+
+  #[test]
+  fn cmd_wide_quotes_path_arguments_without_resolving_them() {
+    let path = PathBuf::from(r"C:\path with space\mount");
+    let cmd = cmd_wide("app.exe", &["-m".into(), ProgramArg::Path(path)]);
+    assert_eq!(cmd, w("app.exe -m \"C:\\path with space\\mount\"\0"));
   }
 
   #[test]
@@ -935,7 +931,7 @@ mod tests {
         "cmd",
         &Program {
           path: "cmd".to_string(),
-          args: ["/c".to_string(), "exit".to_string(), "3".to_string()].to_vec(),
+          args: vec!["/c".into(), "exit".into(), "3".into()],
           workdir: None,
         },
         false,

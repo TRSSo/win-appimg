@@ -93,17 +93,27 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
             if (!$overlay -or 'dwarfs.exe' -notin $children.Name -or [bool]$memfs -ne ($Mode -eq 'write-memory')) {
                 throw 'Expected DwarFS/OverlayFS/MemFS process topology not found; extraction does not count.'
             }
-            if ($overlay.CommandLine -notmatch '(?:^|\s)-m\s+([A-Za-z0-9_-]+)(?:\s|$)') {
+            $mountArgument = '(?:^|\s)-m\s+(?:"([^"]+)"|(\S+))(?:\s|$)'
+            if ($overlay.CommandLine -notmatch $mountArgument) {
                 throw 'Could not identify OverlayFS mount point from its command line.'
             }
-            $mountName = $Matches[1]
+            $mount = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+            if (![IO.Path]::IsPathFullyQualified($mount)) {
+                throw 'Expected an absolute OverlayFS directory mount.'
+            }
             $volumeRoot = '\\\\\?\\GLOBALROOT\\Device\\Volume\{[0-9a-f-]+\}\\'
             if ($overlay.CommandLine -notmatch "(?:^|\s)-l\s+$volumeRoot(?:\s|$)" -or
                 [NotepadProbe]::GetLogicalDrives() -ne $driveMask) {
                 throw 'Expected the DwarFS lower device root without a new drive letter.'
             }
             if ($Mode -eq 'write-memory') {
-                if ($memfs.CommandLine -notmatch '(?:^|\s)-m\s+[A-Za-z0-9_-]{6}(?:\s|$)' -or
+                if ($memfs.CommandLine -notmatch $mountArgument) {
+                    throw 'Could not identify MemFS mount point from its command line.'
+                }
+                $memoryMount = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+                if (![IO.Path]::IsPathFullyQualified($memoryMount) -or
+                    (Split-Path -Parent $memoryMount) -ine (Split-Path -Parent $mount) -or
+                    !([IO.File]::GetAttributes($memoryMount) -band [IO.FileAttributes]::ReparsePoint) -or
                     $overlay.CommandLine -notmatch "(?:^|\s)-u\s+$volumeRoot(?:\s|$)" -or
                     [NotepadProbe]::GetLogicalDrives() -ne $driveMask) {
                     throw 'Expected the MemFS upper device root with directory mounts and no new drive letters.'
@@ -111,13 +121,10 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
             } elseif ($overlay.CommandLine -match "(?:^|\s)-u\s+$volumeRoot(?:\s|$)") {
                 throw 'Non-memory writable mode should keep its original upper path.'
             }
-            $roots = @(Get-ChildItem -LiteralPath $env:TEMP -Directory -Force | ForEach-Object {
-                $mount = Join-Path $_.FullName $mountName
-                if ([IO.File]::Exists((Join-Path $mount 'probe.txt'))) { $mount }
-            })
-            if ($roots.Count -ne 1) { throw "Expected exactly one test mount, found $($roots.Count)." }
-            $mount = $roots[0]
             $sessionDir = Split-Path -Parent $mount
+            if ((Split-Path -Parent $sessionDir) -ine $env:TEMP) {
+                throw 'OverlayFS directory mount is outside the launcher temporary session.'
+            }
             $document = Join-Path $mount 'probe.txt'
             if (!([IO.File]::GetAttributes($mount) -band [IO.FileAttributes]::ReparsePoint)) {
                 throw 'The app root is not a mounted directory.'
