@@ -1,6 +1,6 @@
 # WinAppImg
 
-> [简体中文](./README.md) | English
+> [简体中文](./README.md) | English | [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/TRSSo/win-appimg)
 
 [![License: LGPL-3.0](https://img.shields.io/badge/License-LGPL--3.0-blue.svg)](./LICENSE)
 ![Platform](https://img.shields.io/badge/Platform-Windows-blue.svg)
