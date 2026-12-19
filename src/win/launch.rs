@@ -222,7 +222,11 @@ impl Depend {
     ];
     let mut program = None;
     for (flag, mount, access) in roots {
-      let index = self.program.args.windows(2).position(|pair| pair[0] == flag);
+      let index = self
+        .program
+        .args
+        .windows(2)
+        .position(|pair| pair[0] == flag);
       let Some(index) = index else {
         continue;
       };
