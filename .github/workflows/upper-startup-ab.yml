@@ -1,7 +1,7 @@
-name: Windows upper layer startup A/B
+name: Windows startup file I/O A/B
 on:
   push:
-    branches: [test/windows-upper-startup-ab]
+    branches: [test/windows-startup-fileio]
 permissions:
   contents: read
 jobs:
@@ -22,6 +22,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Build failed.' }
           target/release/post_build
           if ($LASTEXITCODE) { throw 'Packer setup failed.' }
+      - name: Build test-only ETW collector
+        run: dotnet build test/windows/startup-fileio -c Release -o target/startup-fileio
       - name: Compare the writable layers under a standard account
         shell: pwsh
-        run: ./test/windows/upper-startup-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
+        run: ./test/windows/upper-startup-e2e.ps1 -Cli target/release/win-appimg-cli.exe -DependImage target/depend.dwarfs -CargoArtifacts "$env:RUNNER_TEMP/win-appimg-cargo.jsonl" -TraceCollector target/startup-fileio/startup-fileio.dll

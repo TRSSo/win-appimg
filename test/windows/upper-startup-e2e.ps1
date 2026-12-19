@@ -2,17 +2,20 @@
 param(
     [Parameter(Mandatory)] [string] $Cli,
     [Parameter(Mandatory)] [string] $DependImage,
-    [Parameter(Mandatory)] [string] $CargoArtifacts
+    [Parameter(Mandatory)] [string] $CargoArtifacts,
+    [Parameter(Mandatory)] [string] $TraceCollector
 )
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'This test installs a driver and creates a temporary account; run it only on a GitHub-hosted Windows runner.'
 }
+$TraceCollector = (Resolve-Path -LiteralPath $TraceCollector).Path
 $Cli = (Resolve-Path -LiteralPath $Cli).Path
 $DependImage = (Resolve-Path -LiteralPath $DependImage).Path
 $work = [IO.Directory]::CreateDirectory((Join-Path $env:PUBLIC ('win-appimg-e2e-' + [guid]::NewGuid().ToString('N')))).FullName
 $account = $null
 $worker = $null
+$collector = $null
 $password = ConvertTo-SecureString ('Aa9!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
 try {
     $install = Join-Path $work 'depend'
@@ -99,6 +102,19 @@ try {
     } finally { Pop-Location }
     $info.ArgumentList.Add('-Phase')
     $info.ArgumentList.Add('benchmark')
+    $etl = Join-Path $work 'capture.etl'
+    $traceReady = Join-Path $work 'trace-ready'
+    $traceStop = Join-Path $work 'trace-stop'
+    $traceInfo = [Diagnostics.ProcessStartInfo]::new((Get-Command dotnet).Source)
+    foreach ($arg in @($TraceCollector, 'capture', $etl, $traceReady, $traceStop)) {
+        $traceInfo.ArgumentList.Add($arg)
+    }
+    $collector = [Diagnostics.Process]::Start($traceInfo)
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while (!(Test-Path -LiteralPath $traceReady)) {
+        if ($collector.HasExited -or $wait.Elapsed.TotalSeconds -gt 30) { throw 'ETW collector did not start.' }
+        Start-Sleep -Milliseconds 100
+    }
     $worker = [Diagnostics.Process]::Start($info)
     $stdout = $worker.StandardOutput.ReadToEndAsync()
     $stderr = $worker.StandardError.ReadToEndAsync()
@@ -107,11 +123,25 @@ try {
         if ($task.Wait(3000)) { Write-Host ($task.GetAwaiter().GetResult()) }
     }
     if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY }
+    [IO.File]::WriteAllText($traceStop, '')
+    if (!$collector.WaitForExit(60000) -or $collector.ExitCode -ne 0) { throw 'ETW collector did not stop cleanly.' }
+    $windows = Join-Path $packages 'trace-windows.jsonl'
+    if (Test-Path -LiteralPath $windows) {
+        & dotnet $TraceCollector analyze $etl $windows
+        if ($LASTEXITCODE -ne 0) { throw 'ETW trace analysis failed.' }
+    }
     if ($worker.ExitCode -ne 0) { throw "The standard-user Notepad++ test failed: $($worker.ExitCode)" }
     if (!(Test-Path -LiteralPath $report)) { throw 'The standard-user worker did not write a result.' }
     $worker.Dispose()
     $worker = $null
 } finally {
+    if ($collector) {
+        if (!$collector.HasExited) {
+            [IO.File]::WriteAllText($traceStop, '')
+            if (!$collector.WaitForExit(60000)) { $collector.Kill() }
+        }
+        $collector.Dispose()
+    }
     if ($worker) {
         if (!$worker.HasExited) {
             $worker.Kill($true)

@@ -1,7 +1,7 @@
 # Called by notepad-worker.ps1 after it verifies the standard account and loads NotepadProbe.
 $ErrorActionPreference = 'Stop'
 $arms = @('write-temp', 'write-memory')
-$repetitions = 20
+$repetitions = 12
 $settingsRoot = Join-Path $PSScriptRoot 'benchmark-settings'
 $directFixture = Join-Path $PSScriptRoot 'benchmark-direct'
 foreach ($mode in $arms) {
@@ -75,6 +75,15 @@ function Measure-Startup([string] $Mode) {
         }
         $app = [Diagnostics.Process]::GetProcessById($pidSeen)
         $null = $app.Handle
+        $traceWindow = @{
+            mode = $Mode
+            fromTicks = $app.StartTime.ToUniversalTime().Ticks
+            untilTicks = $readyUtc.Ticks
+            app = [int]$pidSeen
+            overlay = [int]($children | Where-Object Name -eq 'ovlfs.exe').ProcessId
+            dwarfs = [int]($children | Where-Object Name -eq 'dwarfs.exe').ProcessId
+            memfs = [int]($children | Where-Object Name -eq 'memfs-x64.exe').ProcessId
+        }
         [NotepadProbe]::PostCommand($window, 41011)
         if (!$app.WaitForExit(15000) -or $app.get_ExitCode() -ne 0) { throw "$Mode editor did not exit cleanly." }
         if (!$launcher.WaitForExit(15000) -or $launcher.get_ExitCode() -ne 0 -or (Test-Path -LiteralPath $session)) {
@@ -98,6 +107,7 @@ function Measure-Startup([string] $Mode) {
         $expected += @('overlay-start', 'overlay-ready', 'app-start', 'app-ready')
         if (($marks.Keys -join ',') -cne ($expected -join ',')) { throw "Unexpected phase sequence for ${Mode}: $($marks.Keys -join ',')." }
         return [ordered]@{
+            window = $traceWindow
             startup_ms = $readyMs
             pre_mount_ms = $marks['dwarfs-start']
             dwarfs_ms = $marks['dwarfs-ready'] - $marks['dwarfs-start']
@@ -144,6 +154,9 @@ for ($round = 0; $round -lt $repetitions; $round++) {
             Write-Host ('PHASE_ERROR ' + ($failure | ConvertTo-Json -Compress))
             continue
         }
+        $measurement.window['round'] = $round + 1
+        Add-Content -LiteralPath (Join-Path $PSScriptRoot 'trace-windows.jsonl') -Value ($measurement.window | ConvertTo-Json -Compress)
+        $measurement.Remove('window')
         $row = [ordered]@{ round = $round + 1; mode = $mode }
         foreach ($key in $measurement.Keys) {
             $row[$key] = if ($null -ne $measurement[$key]) { Format-Ms $measurement[$key] } else { '' }
