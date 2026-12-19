@@ -83,8 +83,10 @@ try {
         $imageTools = Join-Path $work 'bench-image-tools'
         & 7z e (Join-Path (Split-Path -Parent $DependImage) 'dwarfs.7z') "-o$imageTools" -y '-ir!mkdwarfs.exe' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Could not unpack mkdwarfs for the alignment benchmark.' }
+        # Plugin-load dialogs are outside this timing; keep the E2E fixture intact.
+        Remove-Item -LiteralPath (Join-Path $direct 'plugins') -Recurse -Force
         $image = Join-Path $work 'alignment.dwarfs'
-        & (Join-Path $imageTools 'mkdwarfs.exe') -l 1 -i $fixture -o $image
+        & (Join-Path $imageTools 'mkdwarfs.exe') -l 1 -i $direct -o $image
         if ($LASTEXITCODE -ne 0) { throw 'Could not build the shared DwarFS fixture.' }
         $expectedBytes = [IO.File]::ReadAllBytes($image)
         $expectedDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($expectedBytes))
