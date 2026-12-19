@@ -1,7 +1,7 @@
 # Called by notepad-worker.ps1 after it verifies the standard account and loads NotepadProbe.
 $ErrorActionPreference = 'Stop'
-$arms = @('direct', 'read-only', 'write', 'write-temp', 'write-memory')
-$repetitions = 7
+$arms = @('read-only', 'align-4k', 'align-64k')
+$repetitions = 12
 $settingsRoot = Join-Path $PSScriptRoot 'benchmark-settings'
 $directFixture = Join-Path $PSScriptRoot 'benchmark-direct'
 foreach ($mode in $arms) {
@@ -21,6 +21,7 @@ function Get-ProcessOffset([int] $ProcessId, [datetime] $LaunchUtc) {
 
 function Measure-Startup([string] $Mode) {
     $direct = $Mode -eq 'direct'
+    $readOnly = $Mode -in $arms
     if ($direct) {
         $root = Join-Path $PSScriptRoot 'benchmark-direct'
         $program = Join-Path $root 'notepad++.exe'
@@ -71,7 +72,7 @@ function Measure-Startup([string] $Mode) {
             $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id)")
             $editor = $children | Where-Object { $_.ProcessId -eq $pidSeen -and $_.Name -eq 'notepad++.exe' }
             if (!$editor -or 'dwarfs.exe' -notin $children.Name -or
-                ('ovlfs.exe' -in $children.Name) -ne ($Mode -ne 'read-only') -or
+                ('ovlfs.exe' -in $children.Name) -ne (!$readOnly) -or
                 ('memfs-x64.exe' -in $children.Name) -ne ($Mode -eq 'write-memory')) {
                 throw "Unexpected process topology for $Mode."
             }
@@ -90,7 +91,7 @@ function Measure-Startup([string] $Mode) {
         if (!$direct) {
             $helperNames = @('dwarfs.exe')
             if ($Mode -eq 'write-memory') { $helperNames += 'memfs-x64.exe' }
-            if ($Mode -ne 'read-only') { $helperNames += 'ovlfs.exe' }
+            if (!$readOnly) { $helperNames += 'ovlfs.exe' }
             foreach ($file in $helperNames) {
                 $helper = @($children | Where-Object Name -eq $file)
                 if ($helper.Count -ne 1) { throw "Expected one $file process for $Mode." }
@@ -156,9 +157,11 @@ for ($round = 0; $round -lt $repetitions; $round++) {
     }
 }
 $result = [Collections.Generic.List[string]]::new()
-$result.Add('## Windows startup benchmark (standard account, warmed caches)')
+$result.Add('## DwarFS image alignment startup comparison (standard account, warmed caches)')
 $result.Add('')
 $result.Add('Launch request to visible Notepad++ window with the expected document loaded. Includes mount setup, excludes packaging, dependency installation, verification and shutdown. All modes use equivalent writable per-mode settings outside the image. First run per mode discarded. Each sample uses a new process; this is not cold-disk timing.')
+$result.Add('')
+$result.Add('read-only = original unaligned offset; align-4k and align-64k use the same DwarFS bytes and launcher. All three mount DwarFS directly.')
 $result.Add('')
 $result.Add('| Launch mode | Samples | Median | Min–max |')
 $result.Add('| --- | ---: | ---: | ---: |')

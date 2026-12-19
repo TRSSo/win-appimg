@@ -399,6 +399,28 @@ fn main() -> Result<()> {
     show_length(launcher_payload.image.length)
   );
   source_file.seek(SeekFrom::Start(0))?;
+  // Benchmark branch only: vary the image position without changing its bytes.
+  if let Ok(mode) = std::env::var("WINAPPIMG_BENCH_IMAGE_ALIGNMENT") {
+    let alignment = match mode.as_str() {
+      "1" => 1,
+      "4096" => 4096,
+      "65536" => 65536,
+      _ => {
+        return Err(Error::new(
+          ErrorKind::InvalidInput,
+          "Unknown benchmark alignment",
+        ));
+      }
+    };
+    let offset = launcher_payload.image.offset;
+    let padding = (alignment - offset % alignment) % alignment;
+    output_file.write_all(&vec![0; padding as usize])?;
+    launcher_payload.image.offset += padding;
+    println!(
+      "BENCH_IMAGE_OFFSET={} BENCH_IMAGE_LENGTH={}",
+      launcher_payload.image.offset, launcher_payload.image.length
+    );
+  }
   // 只记录实际追加到产物中的镜像字节，避免两次读取之间源文件变化造成摘要错配。
   launcher_payload.image.hash = copy_and_hash(
     &mut source_file,

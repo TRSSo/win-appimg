@@ -80,10 +80,48 @@ try {
     if ($StartupBenchmark) {
         $direct = Join-Path $packages 'benchmark-direct'
         Copy-Item -LiteralPath $fixture -Destination $direct -Recurse
-        & $Cli $fixture (Join-Path $packages 'benchmark-read-only.exe') -- 'notepad++.exe' '-multiInst' '-nosession' '{}\probe.txt'
-        if ($LASTEXITCODE -ne 0) { throw "Could not build read-only benchmark package: $LASTEXITCODE" }
-        foreach ($mode in 'write', 'write-temp', 'write-memory') {
-            Copy-Item -LiteralPath (Join-Path $packages "$mode.exe") -Destination (Join-Path $packages "benchmark-$mode.exe")
+        $imageTools = Join-Path $work 'bench-image-tools'
+        & 7z e (Join-Path (Split-Path -Parent $DependImage) 'dwarfs.7z') "-o$imageTools" -y '-ir!mkdwarfs.exe' | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Could not unpack mkdwarfs for the alignment benchmark.' }
+        $image = Join-Path $work 'alignment.dwarfs'
+        & (Join-Path $imageTools 'mkdwarfs.exe') -l 1 -i $fixture -o $image
+        if ($LASTEXITCODE -ne 0) { throw 'Could not build the shared DwarFS fixture.' }
+        $expectedBytes = [IO.File]::ReadAllBytes($image)
+        $expectedDigest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($expectedBytes))
+        $layout = [ordered]@{ 'read-only' = 1; 'align-4k' = 4096; 'align-64k' = 65536 }
+        $baseOffset = $null
+        try {
+            foreach ($mode in $layout.Keys) {
+                $env:WINAPPIMG_BENCH_IMAGE_ALIGNMENT = [string]$layout[$mode]
+                $package = Join-Path $packages "benchmark-$mode.exe"
+                $lines = @(& $Cli $image $package -- 'notepad++.exe' '-multiInst' '-nosession' '{}\probe.txt')
+                if ($LASTEXITCODE -ne 0) { throw "Could not build $mode package: $($lines -join '; ')" }
+                $info = @($lines | Select-String '^BENCH_IMAGE_OFFSET=(\d+) BENCH_IMAGE_LENGTH=(\d+)$')
+                if ($info.Count -ne 1) { throw "Missing payload location for $mode." }
+                $offset = [long]$info[0].Matches[0].Groups[1].Value
+                $length = [int]$info[0].Matches[0].Groups[2].Value
+                if ($mode -eq 'read-only') {
+                    $baseOffset = $offset
+                    if (($baseOffset % 4096) -eq 0) { throw 'Baseline is already aligned.' }
+                }
+                $alignment = $layout[$mode]
+                $pad = ($alignment - ($baseOffset % $alignment)) % $alignment
+                if ($offset -ne ($baseOffset + $pad) -or $length -ne $expectedBytes.Length) {
+                    throw "Unexpected layout for $mode (offset=$offset, length=$length)."
+                }
+                $stream = [IO.File]::OpenRead($package)
+                $reader = [IO.BinaryReader]::new($stream)
+                try {
+                    $stream.Position = $offset
+                    $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($reader.ReadBytes($length)))
+                    if ($digest -cne $expectedDigest) { throw "Image bytes changed in $mode." }
+                } finally {
+                    $reader.Dispose()
+                }
+                Write-Host "Alignment fixture: mode=$mode offset=$offset padding=$pad image_bytes=$length"
+            }
+        } finally {
+            Remove-Item Env:WINAPPIMG_BENCH_IMAGE_ALIGNMENT -ErrorAction SilentlyContinue
         }
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'startup-benchmark.ps1') -Destination $packages
     }
