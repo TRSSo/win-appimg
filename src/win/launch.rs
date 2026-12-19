@@ -1,6 +1,9 @@
 use std::{
+  borrow::Cow,
+  ffi::{OsStr, OsString},
   fmt::Display,
   fs,
+  os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle},
   path::{Path, PathBuf},
   ptr::{null, null_mut},
   sync::{Arc, Mutex, OnceLock, Weak},
@@ -13,6 +16,10 @@ use windows_sys::{
     Foundation::{
       CloseHandle, ERROR_OPERATION_ABORTED, FALSE, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
       TRUE, WAIT_OBJECT_0, WAIT_TIMEOUT, WIN32_ERROR,
+    },
+    Storage::FileSystem::{
+      FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+      GetFinalPathNameByHandleW, VOLUME_NAME_NT,
     },
     System::{
       Console::{
@@ -172,13 +179,46 @@ extern "system" fn console_ctrl_handler(ctrl_type: u32) -> BOOL {
   }
 }
 
+/// 普通参数、原样传递的路径，或启动时尝试解析卷根的挂载路径。
+#[cfg_attr(debug_assertions, derive(Debug))]
+pub enum ProgramArg {
+  Text(String),
+  Path(PathBuf),
+  FollowMount { path: PathBuf, access: u32 },
+}
+
+impl From<String> for ProgramArg {
+  fn from(value: String) -> Self {
+    Self::Text(value)
+  }
+}
+
+impl From<&str> for ProgramArg {
+  fn from(value: &str) -> Self {
+    Self::Text(value.to_string())
+  }
+}
+
+impl ProgramArg {
+  fn resolve(&self) -> Cow<'_, OsStr> {
+    match self {
+      Self::Text(value) => Cow::Borrowed(OsStr::new(value)),
+      Self::Path(path) => Cow::Borrowed(path.as_os_str()),
+      Self::FollowMount { path, access } => match resolve_winfsp_root(path, *access) {
+        Some(root) => Cow::Owned(OsString::from(root)),
+        None => Cow::Borrowed(path.as_os_str()),
+      },
+    }
+  }
+}
+
 /// 待启动的程序
 #[cfg_attr(debug_assertions, derive(Debug))]
 pub struct Program {
   /// 程序路径
   pub path: String,
   /// 命令行参数
-  pub args: Vec<String>,
+  pub args: Vec<ProgramArg>,
   /// 工作目录，`None` 表示继承当前进程的工作目录
   pub workdir: Option<String>,
 }
@@ -244,14 +284,15 @@ impl Child {
 /// 按 Windows 命令行规则为单个参数加引号，返回不含结尾 NUL 的 UTF-16 码元
 ///
 /// 仅在参数包含空格、制表符或引号时加引号；反斜杠只在其后紧跟引号时才是转义符。
-fn quote_arg(arg: &str) -> Vec<u16> {
+fn quote_arg(arg: impl AsRef<OsStr>) -> Vec<u16> {
+  let arg = arg.as_ref();
   // 空参数必须变成 ""
   if arg.is_empty() {
     return vec!['"' as u16, '"' as u16];
   }
   // 是否需要加引号
-  if !arg.chars().any(|c| matches!(c, ' ' | '\t' | '"')) {
-    return arg.encode_utf16().collect();
+  if !arg.encode_wide().any(|c| matches!(c, 0x20 | 0x09 | 0x22)) {
+    return arg.encode_wide().collect();
   }
 
   let mut out = Vec::with_capacity(arg.len() + 2);
@@ -261,7 +302,7 @@ fn quote_arg(arg: &str) -> Vec<u16> {
   const BS: u16 = '\\' as u16;
   const QUOTE: u16 = '"' as u16;
 
-  for c in arg.encode_utf16() {
+  for c in arg.encode_wide() {
     match c {
       BS => {
         bs += 1;
@@ -297,11 +338,11 @@ fn quote_arg(arg: &str) -> Vec<u16> {
 /// 拼装 `CreateProcessW` 需要的完整命令行，返回以 NUL 结尾的 UTF-16 码元
 ///
 /// 程序路径与各参数都会独立加引号后以空格分隔。
-pub fn cmd_wide(path: &str, args: &[String]) -> Vec<u16> {
+pub fn cmd_wide(path: &str, args: &[ProgramArg]) -> Vec<u16> {
   let mut cmd = quote_arg(path);
   for arg in args {
     cmd.push(b' ' as u16);
-    cmd.extend(quote_arg(arg));
+    cmd.extend(quote_arg(arg.resolve()));
   }
   cmd.push(0);
   cmd
@@ -315,6 +356,60 @@ fn mount_ready(path: &Path) -> bool {
   fs::read_dir(path)
     .and_then(|mut entries| entries.next().transpose())
     .is_ok()
+}
+
+/// 只接受 WinFsp 提供的卷设备根名，不把普通 NTFS 子目录转成设备路径。
+fn winfsp_device_path(name: &str) -> Option<String> {
+  let name = name.trim_end_matches('\\');
+  let guid = name.strip_prefix(r"\Device\Volume{")?.strip_suffix('}')?;
+  if guid.len() != 36
+    || !guid.bytes().enumerate().all(|(index, byte)| {
+      if matches!(index, 8 | 13 | 18 | 23) {
+        byte == b'-'
+      } else {
+        byte.is_ascii_hexdigit()
+      }
+    })
+  {
+    return None;
+  }
+  Some(format!(r"\\?\GLOBALROOT{name}\"))
+}
+
+/// 在仍然存活的 WinFsp 目录挂载上解析真实卷名，不分配盘符。
+fn resolve_winfsp_root(mount: &Path, access: u32) -> Option<String> {
+  let options = || {
+    let mut opts = fs::OpenOptions::new();
+    opts
+      .access_mode(access)
+      .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+      .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    opts
+  };
+  let handle = options().open(mount).ok()?;
+  fn nt_name(handle: &fs::File) -> Option<String> {
+    // A WinFsp volume-root name is bounded (a device prefix and GUID).
+    let mut name = [0u16; 128];
+    let len = unsafe {
+      GetFinalPathNameByHandleW(
+        handle.as_raw_handle(),
+        name.as_mut_ptr(),
+        name.len() as u32,
+        VOLUME_NAME_NT,
+      )
+    } as usize;
+    if len == 0 || len >= name.len() {
+      return None;
+    }
+    String::from_utf16(&name[..len]).ok()
+  }
+  let original = nt_name(&handle)?;
+  let direct = winfsp_device_path(&original)?;
+  // Probe the same access OverlayFS requires at mount time. If the device
+  // namespace is unavailable, keep the existing directory path.
+  let direct_handle = options().open(&direct).ok()?;
+  let resolved = nt_name(&direct_handle)?;
+  winfsp_device_path(&resolved).filter(|path| path.eq_ignore_ascii_case(&direct))
 }
 
 /// 每隔 10 毫秒检查 `dep` 是否就绪，总等待约 100 秒。
@@ -708,13 +803,13 @@ mod tests {
 
   #[test]
   fn cmd_wide_joins_arguments_with_space() {
-    let cmd = cmd_wide("app.exe", &["one".to_string(), "two".to_string()]);
+    let cmd = cmd_wide("app.exe", &["one".into(), "two".into()]);
     assert_eq!(u16_to_string(&cmd), "app.exe one two");
   }
 
   #[test]
   fn cmd_wide_quotes_each_part_independently() {
-    let cmd = cmd_wide("my app.exe", &["a b".to_string(), "".to_string()]);
+    let cmd = cmd_wide("my app.exe", &["a b".into(), "".into()]);
     assert_eq!(u16_to_string(&cmd), "\"my app.exe\" \"a b\" \"\"");
   }
 
@@ -750,6 +845,39 @@ mod tests {
       LauncherError::DependTimeout("dwarfs".to_string(), PathBuf::from("x")).code(),
       3
     );
+  }
+
+  #[test]
+  fn winfsp_device_path_keeps_the_root_separator_and_rejects_other_paths() {
+    let name = r"\Device\Volume{a2f4d252-fb50-11f1-8ac5-70a8a58ddc86}";
+    let expected = r"\\?\GLOBALROOT\Device\Volume{a2f4d252-fb50-11f1-8ac5-70a8a58ddc86}\";
+    assert_eq!(winfsp_device_path(name).as_deref(), Some(expected));
+    assert_eq!(
+      winfsp_device_path(&format!(r"{name}\")).as_deref(),
+      Some(expected)
+    );
+    assert!(winfsp_device_path(&format!(r"{name}\subdir")).is_none());
+    assert!(winfsp_device_path(r"\Device\HarddiskVolume2").is_none());
+    assert!(winfsp_device_path(r"\Device\Volume{not-a-guid}").is_none());
+  }
+
+  #[test]
+  fn follow_mount_keeps_original_path_if_no_device_root_is_available() {
+    let root = tempfile::tempdir().unwrap();
+    for path in [root.path().to_path_buf(), root.path().join("missing")] {
+      let arg = ProgramArg::FollowMount {
+        path: path.clone(),
+        access: windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+      };
+      assert!(matches!(arg.resolve(), Cow::Borrowed(value) if value == path.as_os_str()));
+    }
+  }
+
+  #[test]
+  fn cmd_wide_quotes_path_arguments_without_resolving_them() {
+    let path = PathBuf::from(r"C:\path with space\mount");
+    let cmd = cmd_wide("app.exe", &["-m".into(), ProgramArg::Path(path)]);
+    assert_eq!(cmd, w("app.exe -m \"C:\\path with space\\mount\"\0"));
   }
 
   #[test]
@@ -803,7 +931,7 @@ mod tests {
         "cmd",
         &Program {
           path: "cmd".to_string(),
-          args: ["/c".to_string(), "exit".to_string(), "3".to_string()].to_vec(),
+          args: vec!["/c".into(), "exit".into(), "3".into()],
           workdir: None,
         },
         false,

@@ -111,7 +111,7 @@ pub fn check_depend(check_ovlfs: bool) -> Result<DependPath> {
       }
     }
 
-    // WinFsp OverlayFS v0.0.2
+    // WinFsp OverlayFS v0.0.3
     check_version(
       "ovlfs",
       "WinFsp OverlayFS v",
@@ -367,7 +367,7 @@ mod tests {
     for (name, old, current) in [
       ("WinFsp", (2, 2, 26215), WINFSP_VERSION),
       ("DwarFS", (0, 15, 7), DWARFS_VERSION),
-      ("OverlayFS", (0, 0, 1), OVLFS_VERSION),
+      ("OverlayFS", (0, 0, 2), OVLFS_VERSION),
     ] {
       assert_eq!(
         check_minimum_version(name, old, current)
@@ -479,10 +479,10 @@ mod tests {
 
   #[test]
   fn check_version_rejects_lower_ovlfs_version() {
-    let output = "WinFsp OverlayFS v0.0.1";
-    let err = check_version("ovlfs", "WinFsp OverlayFS v", output, (0, 0, 2)).unwrap_err();
+    let output = "WinFsp OverlayFS v0.0.2";
+    let err = check_version("ovlfs", "WinFsp OverlayFS v", output, OVLFS_VERSION).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unsupported);
-    assert_eq!(err.to_string(), m!(VersionTooLow, "ovlfs", 0, 0, 1));
+    assert_eq!(err.to_string(), m!(VersionTooLow, "ovlfs", 0, 0, 2));
   }
 
   #[test]
@@ -495,13 +495,13 @@ mod tests {
 
   #[test]
   fn check_version_scans_multiple_lines() {
-    let output = "usage: ovlfs [options]\nWinFsp OverlayFS v0.0.2\noptions:";
+    let output = "usage: ovlfs [options]\nWinFsp OverlayFS v0.0.3\noptions:";
     assert!(check_version("ovlfs", "WinFsp OverlayFS v", output, OVLFS_VERSION).is_ok());
   }
 
   #[test]
   fn check_version_accepts_ovlfs_actual_output() {
-    let output = "WinFsp OverlayFS v0.0.2";
+    let output = "WinFsp OverlayFS v0.0.3";
     assert!(check_version("ovlfs", "WinFsp OverlayFS v", output, OVLFS_VERSION).is_ok());
   }
 

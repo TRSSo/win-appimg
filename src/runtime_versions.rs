@@ -14,12 +14,12 @@ pub const DWARFS_URL: &str =
 /// DwarFS 发布包 SHA256
 pub const DWARFS_HASH: &str = "4e6ce735114009a09e759ff440ea615a14f714e4cad02de49862fd01e7d478e5";
 
-pub const OVLFS_VERSION: (u32, u32, u32) = (0, 0, 2);
+pub const OVLFS_VERSION: (u32, u32, u32) = (0, 0, 3);
 /// OverlayFS 程序下载地址
 pub const OVLFS_URL: &str =
-  "https://github.com/TRSSo/WinFsp-OverlayFS/releases/download/v0.0.2/ovlfs-v0.0.2.exe";
+  "https://github.com/TRSSo/WinFsp-OverlayFS/releases/download/v0.0.3/ovlfs-v0.0.3.exe";
 /// OverlayFS 程序 SHA256
-pub const OVLFS_HASH: &str = "0f0e71c60625da04cc40e1ee6e497e478f69d094df9afa5ee16677874d3c9e75";
+pub const OVLFS_HASH: &str = "d5d5431a01d46dcb6019331576f1d6f652c30056d9dfd809ecae1ccc2e3ccb96";
 
 #[cfg(test)]
 mod tests {

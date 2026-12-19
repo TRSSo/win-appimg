@@ -109,9 +109,11 @@ WinAppImg：   exe ──挂载──> %TEMP%\虚拟盘（按需读取，高度�
 | :--- | :--- | :--- |
 | [WinFsp](https://github.com/winfsp/winfsp) | ≥ 2.2.26323 | 由安装脚本静默安装 MSI 包 |
 | [DwarFS](https://github.com/mhx/dwarfs) | ≥ 0.15.10 | 负责挂载镜像 |
-| [OverlayFS](https://github.com/TRSSo/WinFsp-OverlayFS) | ≥ 0.0.2 | 仅使用可写层时需要 |
+| [OverlayFS](https://github.com/TRSSo/WinFsp-OverlayFS) | ≥ 0.0.3 | 仅使用可写层时需要 |
 
-当前构建附带 WinFsp v2.2（2.2.26323）、DwarFS v0.15.10 和 OverlayFS v0.0.2。表中的最低要求与附带版本相同。已安装但低于最低版本的运行时会提示升级。
+当前构建附带 WinFsp v2.2（2.2.26323）、DwarFS v0.15.10 和 OverlayFS v0.0.3。表中的最低要求与附带版本相同。已安装但低于最低版本的运行时会提示升级。
+
+使用 OverlayFS 时，DwarFS 下层和 MemFS 上层优先使用已验证的设备卷路径，解析失败时沿用原目录。应用仍使用普通目录路径，不分配新盘符。
 
 > 安装后约占用 10 MiB 磁盘空间。上述版本要求会在每次启动时自动校验，不满足时提示升级。无法安装时会退化为解压到临时目录后启动。
 
@@ -294,7 +296,7 @@ MyApp.exe --verbose
 | `--started-time <SECOND>` | `0` | 启动后在该秒数内退出则视为启动失败，`0` 表示不检查 |
 | `--write` | 关 | 可写层保存到 exe 同目录的 `.data` 文件夹（实验性） |
 | `--write-temp` | 关 | 可写层保存到临时目录，退出即弃（实验性） |
-| `--write-memory` | 关 | 可写层保存到内存文件系统（实验性） |
+| `--write-memory` | 关 | 可写层保存到 MemFS，不分配盘符（实验性） |
 | `-h, --help` | — | 显示帮助（`-h` 为简短版） |
 | `-V, --version` | — | 显示版本 |
 
