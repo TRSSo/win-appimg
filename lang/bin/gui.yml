@@ -2,8 +2,8 @@ AppWindowTitle:
   - "WinAppImg Studio v{}"
   - "WinAppImg 打包工作台 v{}"
 Subtitle:
-  - Cross-platform Windows Application Image Packager (WinFsp + DwarFS)
-  - 跨平台 Windows 单文件应用镜像构建器（WinFsp + DwarFS）
+  - Cross-platform Windows Application Image Packager
+  - 跨平台 Windows 单文件应用镜像构建器
 TabBuilder:
   - Package Builder
   - 打包构建
@@ -139,7 +139,7 @@ BtnUseDot:
   - 设为根目录 (.)
 StartedTimeLabel:
   - Startup Health Window (--started-time, seconds; 0 = disabled)
-  - 启动成功判定秒数（--started-time，在该秒数内退出视为启动失败，0 为不检查）
+  - 启动成功判定秒数（--started-time，0 不检查）
 OptExternal:
   - Launch External Program (-e, --external)
   - 启动外部程序（-e, --external）
@@ -362,8 +362,8 @@ BtnInspectOutput:
   - 校验此产物
 
 CliPreviewTitle:
-  - Equivalent CLI Command
-  - 等效 CLI 命令行（100% 参数同步）
+  - CLI Command
+  - CLI 命令行
 BtnCopyCli:
   - Copy Command
   - 复制命令
@@ -381,8 +381,8 @@ BtnClearLog:
   - Clear
   - 清空
 LogEmpty:
-  - Build output matching win-appimg-cli will stream here in real time.
-  - 与 win-appimg-cli 完全一致的构建流水线输出将在此处实时滚动显示。
+  - Build output will stream here in real time
+  - 构建流水线输出将在此处实时滚动显示
 
 InspectorTitle:
   - WinAppImg .exe & DwarFS Artifact Inspector
