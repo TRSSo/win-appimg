@@ -124,6 +124,7 @@ fn create_symlink(..) { .. }
 | Feature | Default | Binary built |
 | :--- | :--- | :--- |
 | `cli` | ✅ | The packaging command-line tool |
+| `gui` | ❌ | The cross-platform GPUI desktop packaging tool (builds on Windows / macOS / Linux) |
 | `depend` | ❌ | The dependency manager GUI |
 | `launcher` | ❌ | The application image entry point, embedded into `cli` |
 

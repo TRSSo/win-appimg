@@ -1,0 +1,473 @@
+AppWindowTitle:
+  - "WinAppImg Studio v{}"
+  - "WinAppImg 打包工作台 v{}"
+Subtitle:
+  - Cross-platform Windows Application Image Packager (WinFsp + DwarFS)
+  - 跨平台 Windows 单文件应用镜像构建器（WinFsp + DwarFS）
+TabBuilder:
+  - Package Builder
+  - 打包构建
+TabInspector:
+  - Artifact Inspector
+  - 产物检查
+BtnReset:
+  - Reset
+  - 重置
+ThemeDark:
+  - Dark
+  - 暗色
+ThemeLight:
+  - Light
+  - 亮色
+
+CarrierEmbedded:
+  - Embedded Carrier Ready
+  - 内嵌载体已就绪
+CarrierStandalone:
+  - External Carrier Ready
+  - 外部载体已就绪
+CarrierMissing:
+  - Carrier Setup Needed
+  - 需配置启动器载体
+CarrierPanelTitle:
+  - Launcher & Runtime Dependency Carrier
+  - 启动器与运行时依赖载体（开发 / 跨平台模式）
+CarrierHint:
+  - "Post-built win-appimg-gui embeds launcher.exe and depend.dwarfs automatically. During raw cargo run, specify launcher.exe (and depend.dwarfs unless --no-depend is enabled)."
+  - "经 post_build 处理后的发布版已内嵌载体；直接 cargo run 调试时可在此指定外部 launcher.exe（以及未勾选 --no-depend 时的 depend.dwarfs）。"
+CarrierLauncherLabel:
+  - Launcher PE (launcher.exe)
+  - 启动器 PE（launcher.exe）
+CarrierDependLabel:
+  - Runtime Image (depend.dwarfs)
+  - 运行时依赖镜像（depend.dwarfs）
+CarrierUseCustom:
+  - Override Carrier
+  - 自定义载体
+
+BrowseDir:
+  - Browse Folder
+  - 选择目录
+BrowseFile:
+  - Browse File
+  - 选择文件
+BrowseSave:
+  - Save As
+  - 另存为
+Clear:
+  - Clear
+  - 清除
+
+SecSourceTitle:
+  - 1. Source & Output (<SOURCE> / <OUTPUT>)
+  - 1. 源路径与输出产物（<SOURCE> / <OUTPUT>）
+DropHint:
+  - "Tip: Drag & drop a folder, .dwarfs image, .ico icon, or .xml manifest directly into this window"
+  - "提示：支持直接将应用文件夹、.dwarfs 镜像、.ico 图标或 .xml 清单拖入窗口自动填充"
+SourceLabel:
+  - Source Directory or .dwarfs Image
+  - 源应用目录或已有 .dwarfs 镜像
+SourcePlaceholder:
+  - Select an application directory or a prebuilt .dwarfs image...
+  - 选择待打包的应用目录，或已构建好的 .dwarfs 镜像路径...
+BrowseDwarfs:
+  - Browse .dwarfs
+  - 选镜像
+ScanningSource:
+  - Scanning source metadata...
+  - 正在扫描源目录 / 镜像元数据...
+SourceStatsDir:
+  - "Directory: {} files, {} folders, {} symlinks | Logical size: {}"
+  - "应用目录：{} 个文件，{} 个子目录，{} 个符号链接 | 原始总大小：{}"
+SourceStatsDwarfs:
+  - "DwarFS Image: {} files, {} folders | Archive: {} / Logical: {}"
+  - "DwarFS 镜像：{} 个文件，{} 个目录 | 镜像大小：{} / 解压逻辑大小：{}"
+SourceStatsRaw:
+  - "File ({}) — Note: Not recognized as a DwarFS archive; mounting at runtime requires valid DwarFS"
+  - "普通文件（{}）—— 注意：未识别到 DwarFS 头，运行时需要合法 DwarFS 镜像才能挂载"
+QuickPickExe:
+  - "Detected executables (click to set startup command):"
+  - "发现可启动程序（点击一键填入启动命令）："
+OutputLabel:
+  - Output Executable Path (.exe auto-appended)
+  - 输出可执行文件路径（非 .exe 后缀会自动补齐）
+OutputPlaceholder:
+  - e.g. dist/MyApp.exe
+  - 例如 dist/MyApp.exe
+OutputResolved:
+  - "Final output file: {}"
+  - "实际输出路径：{}"
+
+SecLaunchTitle:
+  - 2. Startup Command & Runtime (-- <COMMAND> [ARGS...])
+  - 2. 启动命令与运行行为（-- <COMMAND> [ARGS...]）
+CmdExeLabel:
+  - Startup Program (<COMMAND>)
+  - 启动程序路径（相对镜像根目录，或勾选“外部程序”后调用系统命令）
+CmdExePlaceholder:
+  - e.g. app.exe or bin\MyApp.exe (or cmd with -e)
+  - 例如 app.exe 或 bin\MyApp.exe（配合外部程序可填 cmd）
+ArgsLabel:
+  - "Fixed Arguments ([ARGS...] — {{}} is replaced with app root at runtime, {{{{}}}} outputs literal {{}})"
+  - "固定启动参数（[ARGS...] —— 运行时 {{}} 替换为挂载根目录，{{{{}}}} 转义为字面量 {{}}）"
+ArgItemPlaceholder:
+  - "Argument #{}, spaces kept intact (e.g. {{}}\\start.cmd)"
+  - "第 {} 个独立参数，含空格不会被拆分（如 {{}}\\start.cmd）"
+BtnAddArg:
+  - Add Arg
+  - 添加参数
+BtnAddRootArg:
+  - "Insert {{}} Arg"
+  - "插入 {{}} 参数"
+QuickSplitPlaceholder:
+  - Paste full command line to split into "-- <COMMAND> [ARGS...]"...
+  - 粘贴完整命令行以按引号规则自动拆分为启动程序与独立参数...
+BtnParseCmdLine:
+  - Split Command
+  - 拆分填入
+RuntimePreview:
+  - "Runtime argv preview (mount example C:\\Temp\\Ab3xY9): {}"
+  - "运行时展开预览（假设挂载点 C:\\Temp\\Ab3xY9）：{}"
+WorkdirLabel:
+  - Working Directory (-w, --workdir)
+  - 应用工作目录（-w, --workdir，相对挂载点解析，留空继承调用方目录）
+WorkdirPlaceholder:
+  - Optional, e.g. . or data
+  - 可选，例如 .（程序根目录）或 data
+BtnUseDot:
+  - App Root (.)
+  - 设为根目录 (.)
+StartedTimeLabel:
+  - Startup Health Window (--started-time, seconds; 0 = disabled)
+  - 启动成功判定秒数（--started-time，在该秒数内退出视为启动失败，0 为不检查）
+OptExternal:
+  - Launch External Program (-e, --external)
+  - 启动外部程序（-e, --external）
+OptExternalDesc:
+  - Execute a program outside the image (such as cmd.exe or powershell.exe)
+  - 启动镜像外的系统程序（如 cmd / powershell），打包时不检查镜像内是否存在该程序
+OptShowConsole:
+  - Show Console Window (--show-console)
+  - 显示控制台窗口（--show-console）
+OptShowConsoleDesc:
+  - Rewrite launcher PE subsystem to CUI (3) for command-line applications or runtime logs
+  - 将启动器 PE 子系统设为 CUI (3)，适用于命令行工具或排查运行输出
+OptNoDepend:
+  - Omit Embedded Dependencies (--no-depend)
+  - 不内嵌运行时依赖（--no-depend）
+OptNoDependDesc:
+  - Reduces output .exe by ~3 MiB; prompts user to download WinFsp/DwarFS on first run if missing
+  - 减小约 3 MiB 体积，目标机器缺失 WinFsp/DwarFS 时引导按需下载
+
+SecImageTitle:
+  - 3. DwarFS Compression & Writable Layer
+  - 3. DwarFS 镜像压缩与可写层模式
+CompressLabel:
+  - "ZSTD Compression Level (-c, --compress-level): {}"
+  - "ZSTD 压缩等级（-c, --compress-level）：{}"
+CompressSkippedNote:
+  - Source is an existing file — reused directly without repacking
+  - 当前源为已有镜像文件，打包时将直接复用并跳过压缩步骤
+PresetFast:
+  - 3 Fast
+  - 3 极速
+PresetBalanced:
+  - 7 Balanced
+  - 7 均衡
+PresetHigh:
+  - 15 High
+  - 15 高压
+PresetUltra:
+  - 22 Ultra (Default)
+  - 22 极限（默认）
+OptMkdwarfs:
+  - Use External mkdwarfs (--use-mkdwarfs)
+  - 调用外部 mkdwarfs 构建镜像（--use-mkdwarfs）
+MkdwarfsFound:
+  - External mkdwarfs detected in PATH; uses mkdwarfs instead of built-in dwarfs-enc
+  - 已在系统 PATH 中检测到 mkdwarfs，开启后将调用外部工具替代内置打包器
+MkdwarfsMissing:
+  - External mkdwarfs NOT found in PATH; built-in dwarfs-enc packer is recommended
+  - 当前系统 PATH 中未检测到 mkdwarfs，建议使用内置 dwarfs-enc 打包器
+WritableTitle:
+  - Writable Layer Mode (OverlayFS)
+  - 可写层模式（OverlayFS，不需要写镜像内路径时优先保持默认只读直挂）
+WriteNoneTitle:
+  - Read-Only Direct (Default)
+  - 只读直挂（默认推荐）
+WriteNoneDesc:
+  - Mounts DwarFS directly without OverlayFS; fastest cold start
+  - 直接挂载 DwarFS，无需 OverlayFS，启动最快
+WriteSaveTitle:
+  - Persistent Save (--write)
+  - 持久保存（--write）
+WriteSaveDesc:
+  - Saves writes to <AppName>.data folder next to the .exe
+  - 写入保存在 exe 同目录的 .data 文件夹，退出后保留
+WriteTempTitle:
+  - Temporary Disk (--write-temp)
+  - 临时目录（--write-temp）
+WriteTempDesc:
+  - Stores writes in %TEMP% and discards them on exit
+  - 写入保存在系统临时目录，程序退出后自动清理
+WriteMemTitle:
+  - In-Memory RAM (--write-memory)
+  - 内存文件系统（--write-memory）
+WriteMemDesc:
+  - MemFS RAM disk (max 65,536 entries, 256 MiB/file), discarded on exit
+  - 保存在 MemFS 内存盘（上限 65,536 条目、单文件 256 MiB），退出即弃
+
+SecPeTitle:
+  - 4. PE Resources & UAC Manifest
+  - 4. PE 资源定制与 UAC 清单
+OptReqAdmin:
+  - Request Administrator (--req-admin)
+  - 请求管理员权限（--req-admin）
+OptReqAdminDesc:
+  - Replaces asInvoker with requireAdministrator in UAC manifest
+  - 将清单执行级别替换为 requireAdministrator，启动时弹出 UAC 提权
+OptCopyInfo:
+  - Copy Version Info (--copy-info)
+  - 复制启动程序版本信息（--copy-info）
+OptCopyInfoDesc:
+  - Copies RT_VERSION resource table from the startup PE executable
+  - 从镜像内启动程序提取并复制 RT_VERSION 版本资源
+OptCopyIcon:
+  - Copy App Icon (--copy-icon)
+  - 复制启动程序图标（--copy-icon）
+OptCopyIconDesc:
+  - Copies RT_ICON and RT_GROUP_ICON resources from the startup PE executable
+  - 从镜像内启动程序提取并复制应用图标组
+SetIconLabel:
+  - Custom Icon File (--set-icon <FILE>, .ico)
+  - 自定义图标文件（--set-icon <FILE>，支持 .ico，覆盖复制的图标）
+SetIconPlaceholder:
+  - Optional path to custom .ico file...
+  - 可选，输入或选择自定义 .ico 图标路径...
+SetManifestLabel:
+  - Custom UAC Manifest (--set-manifest <FILE>, .xml)
+  - 替换 UAC 清单文件（--set-manifest <FILE>，自定义 XML 清单）
+SetManifestPlaceholder:
+  - Optional path to custom manifest.xml...
+  - 可选，输入或选择自定义 manifest.xml 路径...
+ManifestOverrideWarn:
+  - "Note: --set-manifest replaces the entire manifest after --req-admin, so ensure requireAdministrator is in your XML if needed."
+  - "注意：--set-manifest 会在 --req-admin 之后整份替换清单，若需管理员权限请确保自定义 XML 中已包含 requireAdministrator。"
+CopyOnArchiveWarn:
+  - "Note: --copy-info / --copy-icon requires a local directory source with a readable PE startup executable."
+  - "注意：--copy-info / --copy-icon 需要源路径为本地目录且启动程序为可解析的 PE 文件。"
+SetInfoTitle:
+  - Version Info Fields (--set-info KEY=VALUE)
+  - 自定义版本信息字段（--set-info KEY=VALUE，FileVersion/ProductVersion 同步写入二进制版本头）
+BtnAddInfo:
+  - Add Field
+  - 添加字段
+InfoKeyPlaceholder:
+  - Key (e.g. ProductName)
+  - 键名（如 ProductName）
+InfoValPlaceholder:
+  - Value
+  - 字段值
+BinaryVerPreview:
+  - "PE VersionU32 -> {}.{}.{}.{}"
+  - "二进制版本头 -> {}.{}.{}.{}"
+
+CtrlTitle:
+  - Build Control & Telemetry
+  - 构建控制与实时遥测
+ReadyToBuild:
+  - All required parameters verified — ready to package
+  - 参数校验通过，可立即开始打包（快捷键 Ctrl/Cmd + Enter）
+WarnAbsCmd:
+  - "Warning: Startup command is an absolute path"
+  - "警告：启动程序为绝对路径，可能降低跨机器可移植性"
+WarnAbsWorkdir:
+  - "Warning: Working directory is an absolute path"
+  - "警告：工作目录为绝对路径，可能降低跨机器可移植性"
+ErrMissingSource:
+  - Select an existing source directory or .dwarfs file
+  - 请选择存在的源应用目录或 .dwarfs 镜像文件
+ErrMissingOutput:
+  - Enter an output .exe file path
+  - 请输入输出 .exe 文件路径
+ErrMissingCmd:
+  - Enter the startup command to execute
+  - 请输入镜像启动程序或命令
+ErrCmdNotInSource:
+  - Startup program was not found inside source directory (enable -e if external)
+  - 在源目录内未找到该启动程序（若调用系统外部命令请勾选 -e）
+ErrBadStartedTime:
+  - "--started-time must be an integer between 0 and 65535"
+  - "--started-time 必须是 0 到 65535 之间的整数"
+ErrMissingIcon:
+  - Custom --set-icon file does not exist
+  - 指定的自定义图标文件不存在
+ErrMissingManifest:
+  - Custom --set-manifest file does not exist
+  - 指定的自定义清单文件不存在
+ErrInvalidInfoKey:
+  - "--set-info contains an empty key or '=' inside key"
+  - "--set-info 存在空键名或键名中含有 '='"
+ErrMissingCarrier:
+  - No embedded payload found; select launcher.exe (and depend.dwarfs or enable --no-depend)
+  - 未检测到内嵌载体，请指定外部 launcher.exe（及 depend.dwarfs 或勾选 --no-depend）
+
+BtnStartBuild:
+  - Build Application Image
+  - 开始构建应用镜像
+BtnCancelBuild:
+  - Cancel Build
+  - 取消打包
+StageIdle:
+  - Idle
+  - 待命
+StageBuildImage:
+  - Packing DwarFS Image...
+  - 正在构建 DwarFS 镜像...
+StageRewritePe:
+  - Rewriting Launcher PE Resources...
+  - 正在改写启动器 PE 资源...
+StageWriteDepend:
+  - Embedding Runtime Dependencies...
+  - 正在写入运行时依赖包...
+StageWriteImage:
+  - Writing App Image & XXH3 Digest...
+  - 正在写入应用镜像并计算 XXH3 摘要...
+StageFinalize:
+  - Writing LauncherPayload & .payload Offset...
+  - 正在序列化配置并回填 .payload 偏移...
+StageDone:
+  - Build Succeeded
+  - 打包完成
+StageFailed:
+  - Build Failed
+  - 打包失败
+StageCancelled:
+  - Build Cancelled
+  - 已取消打包
+ProgressFiles:
+  - "Packed {} files ({} dirs) | Read {}"
+  - "已处理 {} 个文件（{} 个目录）| 已读取 {}"
+BuildResultSummary:
+  - "Output: {} ({}) in {:.2}s"
+  - "产物：{}（总大小 {}），耗时 {:.2} 秒"
+BuildResultBreakdown:
+  - "Launcher: {} | Runtime Deps: {} | App Image: {}"
+  - "启动器段：{} | 依赖段：{} | 应用镜像段：{}"
+BtnRevealOutput:
+  - Reveal in File Manager
+  - 在文件管理器中定位
+BtnInspectOutput:
+  - Inspect Artifact
+  - 校验此产物
+
+CliPreviewTitle:
+  - Equivalent CLI Command
+  - 等效 CLI 命令行（100% 参数同步）
+BtnCopyCli:
+  - Copy Command
+  - 复制命令
+CopiedToast:
+  - Copied!
+  - 已复制！
+
+LogTitle:
+  - Real-Time Build Log
+  - 实时构建日志
+BtnCopyLog:
+  - Copy Log
+  - 复制日志
+BtnClearLog:
+  - Clear
+  - 清空
+LogEmpty:
+  - Build output matching win-appimg-cli will stream here in real time.
+  - 与 win-appimg-cli 完全一致的构建流水线输出将在此处实时滚动显示。
+
+InspectorTitle:
+  - WinAppImg .exe & DwarFS Artifact Inspector
+  - WinAppImg 可执行镜像与 DwarFS 档案检查器
+InspectorPathLabel:
+  - Target .exe or .dwarfs File
+  - 待检查的已打包 .exe 或 .dwarfs 镜像路径
+InspectorPlaceholder:
+  - Select or drop a packaged WinAppImg .exe or .dwarfs archive...
+  - 选择或拖入已打包的 WinAppImg .exe 或独立 .dwarfs 镜像文件...
+BtnInspectNow:
+  - Inspect
+  - 立即解析
+BtnLoadIntoBuilder:
+  - Load Launch Config into Builder
+  - 将此启动配置回填至构建器
+InspectEmpty:
+  - Select a packaged .exe to verify XXH3 digests, segment offsets, PE subsystem/UAC flags, and embedded LauncherPayload.
+  - 选择任意已打包的 .exe 或 .dwarfs 文件，即可校验各段 XXH3 完整性、PE 子系统与 UAC 标记、内嵌启动配置与镜像文件树统计。
+InspectScanning:
+  - Inspecting artifact & verifying XXH3 digests...
+  - 正在解析产物结构并校验 XXH3 数据摘要...
+InspectKindExe:
+  - Packaged WinAppImg Executable (.exe)
+  - 已打包的 WinAppImg 单文件应用（.exe）
+InspectKindDwarfs:
+  - Standalone DwarFS File System Image
+  - 独立的 DwarFS 文件系统镜像
+InspectTotalSize:
+  - "File Size: {}"
+  - "文件总大小：{}"
+InspectSubsystemGui:
+  - GUI (2, Windows Graphical)
+  - GUI (2，图形窗口子系统)
+InspectSubsystemCui:
+  - CUI (3, Console Visible)
+  - CUI (3，显示控制台窗口)
+InspectAdminYes:
+  - requireAdministrator (UAC Prompt)
+  - requireAdministrator（请求管理员权限）
+InspectAdminNo:
+  - asInvoker (Standard User)
+  - asInvoker（普通用户权限）
+InspectFieldSubsystem:
+  - PE Subsystem
+  - PE 子系统
+InspectFieldUac:
+  - UAC Execution Level
+  - UAC 权限级别
+InspectFieldExe:
+  - Startup Executable
+  - 启动程序路径
+InspectFieldArgs:
+  - Fixed Arguments
+  - 固定启动参数
+InspectFieldWorkdir:
+  - Working Directory
+  - 工作目录
+InspectFieldMode:
+  - Launch Flags
+  - 运行标志
+InspectFieldWritable:
+  - Writable Layer
+  - 可写层模式
+InspectDependSeg:
+  - Runtime Dependency Segment
+  - 运行时依赖数据段（depend）
+InspectImageSeg:
+  - Application DwarFS Segment
+  - 应用 DwarFS 镜像段（image）
+InspectSegOmitted:
+  - Omitted (--no-depend)
+  - 未内嵌（--no-depend）
+InspectSegDetail:
+  - "Offset: {} | Size: {} | XXH3: {:016x}"
+  - "偏移：{} | 长度：{} | XXH3 摘要：{:016x}"
+InspectHashOk:
+  - XXH3 Verified
+  - XXH3 校验通过
+InspectHashBad:
+  - XXH3 Mismatch!
+  - XXH3 校验失败！
+InspectVerTable:
+  - PE Version Info Strings
+  - PE 版本信息字符串表
+LoadedIntoBuilderToast:
+  - Launch configuration loaded into Builder tab
+  - 已将该产物的启动与资源配置回填至打包构建页

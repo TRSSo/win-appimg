@@ -109,10 +109,16 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+      - name: Install Linux GUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan-dev
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           components: clippy, rustfmt
       - run: cargo fmt --all --check
+      - run: cargo check --all-targets
 
       - uses: giraffate/clippy-action@v1
         with:
@@ -121,12 +127,13 @@ jobs:
           fail_on_error: true
           clippy_flags: >-
             -r
+            --features gui
             --all-targets
             --
             -D warnings
 
-      - run: cargo test -r
-      - run: cargo build -r
+      - run: cargo test -r --features gui
+      - run: cargo build -r --features gui
 
       - name: Download Windows launcher.exe
         uses: actions/download-artifact@v8

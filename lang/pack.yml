@@ -1,0 +1,133 @@
+InputCommand:
+  - Please enter the command to execute
+  - 请输入启动命令
+NotFoundCommand:
+  - Command to execute not found
+  - 未找到启动命令
+ReadCommandError:
+  - Read command error {:?}
+  - 读取启动命令错误 {:?}
+ReadCommandResourceError:
+  - "Read command error: resource directory"
+  - "读取启动命令错误: 资源目录"
+
+NotFoundSource:
+  - Source file not found
+  - 未找到源文件
+EmptyOutputPath:
+  - Please enter the output file path
+  - 请输入输出文件路径
+InvalidCompressLevel:
+  - "Compression level {} is out of range (1..=22)"
+  - "压缩等级 {} 超出有效范围 (1..=22)"
+PackCancelled:
+  - Packaging cancelled by user
+  - 用户已取消打包
+MissingDependCarrier:
+  - Embedded dependency image is required unless --no-depend is enabled
+  - 未启用 --no-depend 时必须提供运行时依赖镜像
+
+BuildImage:
+  - Build image
+  - 构建镜像
+BuildImageFail:
+  - Build image failed
+  - 构建镜像失败
+
+AbsoluteCommand:
+  - "Warning: The command to execute is an absolute path"
+  - "警告: 启动命令为绝对路径"
+AbsoluteWorkdir:
+  - "Warning: The working directory is an absolute path"
+  - "警告: 工作目录为绝对路径"
+
+BuildFile:
+  - Build file
+  - 构建文件
+ReadProgram:
+  - Read program
+  - 读取程序
+ReadProgramError:
+  - Read program error {:?}
+  - 读取程序错误 {:?}
+WriteSubsystem:
+  - Write subsystem
+  - 写入子系统
+WriteReqAdmin:
+  - Write the manifest requesting administrator privileges
+  - 写入请求管理员权限清单
+
+CopyInfo:
+  - Copy info from the command to execute
+  - 复制启动程序信息
+CopyIcon:
+  - Copy icon from the command to execute
+  - 复制启动程序图标
+
+WriteManifest:
+  - Write manifest
+  - 写入清单
+ReadManifestError:
+  - Read manifest error {:?}
+  - 读取清单错误 {:?}
+WriteManifestError:
+  - Write manifest error {:?}
+  - 写入清单错误 {:?}
+NotFoundManifest:
+  - Manifest not found
+  - 未找到清单
+
+WriteInfo:
+  - Write info
+  - 写入信息
+ReadInfoError:
+  - Read info error {:?}
+  - 读取信息错误 {:?}
+InvalidInputInfo:
+  - "Invalid input info: {}"
+  - 输入信息无效 {}
+WriteInfoError:
+  - Write info error {:?}
+  - 写入信息错误 {:?}
+WriteInfoOffset:
+  - Write info offset
+  - 写入信息偏移
+
+WriteIcon:
+  - Write icon
+  - 写入图标
+WriteIconError:
+  - Write icon error {:?}
+  - 写入图标错误 {:?}
+
+WriteResource:
+  - Write resource directory
+  - 写入资源目录
+WriteResourceError:
+  - Write resource directory error {:?}
+  - 写入资源目录错误 {:?}
+
+WriteProgram:
+  - Write program
+  - 写入程序
+WriteProgramError:
+  - Write program error {:?}
+  - 写入程序错误 {:?}
+
+WriteDepend:
+  - Write dependencies
+  - 写入依赖
+WriteImage:
+  - Write image
+  - 写入镜像
+
+InfoSerializeError:
+  - Info serialize error {:?}
+  - 信息序列化错误 {:?}
+ProcessComplete:
+  - Process complete
+  - 处理完成
+
+UnsupportedArtifactFormat:
+  - "Unsupported file format (neither a packaged WinAppImg .exe nor a DwarFS image): {}"
+  - "不支持的文件格式（既不是已打包的 WinAppImg .exe，也不是 DwarFS 镜像）: {}"
