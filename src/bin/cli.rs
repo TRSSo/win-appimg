@@ -1,26 +1,14 @@
-use std::{
-  env::current_exe,
-  ffi::OsStr,
-  fs::{self, File},
-  io::{Error, ErrorKind, Read, Result, Seek, SeekFrom, Write, copy},
-  path::PathBuf,
-  process::{Command, Stdio},
-};
+use std::{io::Result, path::PathBuf};
 
 use clap::Parser;
-use editpe::{
-  Image, ResourceDirectory, ResourceEntryName, VersionStringTable,
-  constants::{RT_GROUP_ICON, RT_ICON, RT_VERSION},
-  types::VersionU32,
-};
 use win_appimg::{
-  PathConvert, dwarfs_enc, include_lang,
-  payload::{
-    LauncherPayload, Payload, PayloadData, WritableType, copy_and_hash, find_pe_offset,
-    get_payload, show_length,
+  include_lang,
+  pack::{
+    DEFAULT_COMPRESS_LEVEL, MAX_COMPRESS_LEVEL, MIN_COMPRESS_LEVEL, PackEvent, PackOptions, pack,
+    parse_info_pair,
   },
+  payload::WritableType,
 };
-use zerompk::to_msgpack_vec;
 
 include_lang!();
 
@@ -54,8 +42,8 @@ struct Args {
     short,
     long,
     value_name = "1-22",
-    default_value_t = 22,
-    value_parser = clap::value_parser!(i32).range(1..=22),
+    default_value_t = DEFAULT_COMPRESS_LEVEL,
+    value_parser = clap::value_parser!(i32).range((MIN_COMPRESS_LEVEL as i64)..=(MAX_COMPRESS_LEVEL as i64)),
     help = m!(CompressLevel)
   )]
   compress_level: i32,
@@ -121,249 +109,33 @@ struct Args {
 fn main() -> Result<()> {
   init_lang();
   let args = Args::parse();
-  let (mut exe_path, exe_args) = if let Some((p, a)) = args.command.split_first() {
-    (PathBuf::from(p), a.to_vec())
-  } else {
-    return Err(Error::new(ErrorKind::InvalidInput, m!(InputCommand)));
+
+  let set_info = match args.set_info {
+    Some(entries) => entries
+      .iter()
+      .map(|s| parse_info_pair(s))
+      .collect::<Result<Vec<_>>>()?,
+    None => Vec::new(),
   };
-  let mut exe_real_path = None;
 
-  let mut source_file = if args.source.is_dir() {
-    if !args.external {
-      if !exe_path.is_absolute() && args.source.join(&exe_path).exists() {
-        exe_real_path = Some(args.source.join(&exe_path))
-      } else if let Ok(p) = exe_path.to_relative_limit(&args.source) {
-        exe_real_path = Some(exe_path);
-        exe_path = p;
-      } else if exe_path.exists() {
-        exe_real_path = Some(exe_path.clone());
-        exe_path = exe_path.to_absolute()?;
-      } else {
-        return Err(Error::new(ErrorKind::NotFound, m!(NotFoundCommand)));
-      }
-    }
-
-    println!("=> {}: {}", m!(BuildImage), args.source.display());
-    let temp_file = tempfile::tempfile()?;
-    if args.use_mkdwarfs {
-      if !Command::new("mkdwarfs")
-        .arg("-l")
-        .arg(args.compress_level.to_string())
-        .arg("-i")
-        .arg(args.source.as_os_str())
-        .arg("-o")
-        .arg("-")
-        .stdout(Stdio::from(temp_file.try_clone()?))
-        .status()?
-        .success()
-      {
-        return Err(Error::new(ErrorKind::InvalidData, m!(BuildImageFail)));
-      }
-    } else {
-      dwarfs_enc::Packer::from(
-        &args.source,
-        &temp_file,
-        dwarfs_enc::CompressParam::Zstd(args.compress_level),
-      )?
-      .finish()?;
-    }
-    temp_file
-  } else if args.source.is_file() {
-    File::open(&args.source)?
-  } else {
-    return Err(Error::new(ErrorKind::NotFound, m!(NotFoundSource)));
-  };
-  if exe_path.is_absolute() {
-    println!("!-> {} {}", m!(AbsoluteCommand), exe_path.display())
-  }
-  if let Some(p) = &args.workdir
-    && p.is_absolute()
-  {
-    println!("!-> {} {}", m!(AbsoluteWorkdir), p.display())
-  }
-
-  let mut file = File::open(current_exe()?)?;
-  let payload = get_payload::<Payload>(&mut file)?;
-
-  let output_path = ensure_exe_extension(args.output);
-
-  println!("=> {}: {}", m!(BuildFile), output_path.display());
-  if let Some(parent) = output_path.parent()
-    && !parent.as_os_str().is_empty()
-  {
-    fs::create_dir_all(parent)?;
-  }
-  let mut output_file = File::create(&output_path)?;
-
-  println!(
-    "--> {} {}",
-    m!(ReadProgram),
-    show_length(payload.launcher.length)
-  );
-  file.seek(SeekFrom::Start(payload.launcher.offset))?;
-  let mut launcher_file = file.try_clone()?.take(payload.launcher.length);
-  let mut image = Image::parse_reader(&mut launcher_file)
-    .map_err(|e| Error::new(ErrorKind::InvalidData, m!(ReadProgramError, e)))?;
-
-  if args.show_console {
-    /// PE 子系统 `IMAGE_SUBSYSTEM_WINDOWS_CUI`，即带控制台窗口的字符界面程序
-    ///
-    /// 启动程序默认编译为 GUI（`2`），`--show-console` 时改写为该值。
-    const SUBSYSTEM_WINDOWS_CUI: u16 = 3;
-    println!("--> {}: {SUBSYSTEM_WINDOWS_CUI}", m!(WriteSubsystem));
-    image.set_subsystem(SUBSYSTEM_WINDOWS_CUI);
-  }
-
-  let mut image_resource: Option<ResourceDirectory> = None;
-
-  if args.req_admin {
-    println!("--> {}", m!(WriteReqAdmin));
-    let mut resource =
-      image_resource.unwrap_or_else(|| image.resource_directory().cloned().unwrap_or_default());
-
-    let manifest = resource
-      .get_manifest()
-      .map_err(|e| Error::new(ErrorKind::InvalidData, m!(ReadManifestError, e)))?
-      .ok_or(Error::new(ErrorKind::NotFound, m!(NotFoundManifest)))?
-      .replace("asInvoker", "requireAdministrator");
-
-    resource
-      .set_manifest(&manifest)
-      .map_err(|e| Error::new(ErrorKind::InvalidData, m!(WriteManifestError, e)))?;
-    image_resource = Some(resource)
-  }
-
-  if args.copy_info || args.copy_icon {
-    let path = exe_real_path.ok_or(Error::new(ErrorKind::NotFound, m!(NotFoundCommand)))?;
-    let exe_resource = Image::parse_file(&path)
-      .map_err(|e| Error::new(ErrorKind::InvalidData, m!(ReadCommandError, e)))?
-      .resource_directory()
-      .cloned()
-      .ok_or(Error::new(
-        ErrorKind::InvalidData,
-        m!(ReadCommandResourceError),
-      ))?;
-
-    let mut resource =
-      image_resource.unwrap_or_else(|| image.resource_directory().cloned().unwrap_or_default());
-    let mut copy_entry = |id: u32| {
-      let name = &ResourceEntryName::ID(id);
-      resource.root_mut().insert(
-        name,
-        exe_resource
-          .root()
-          .get(name)
-          .ok_or(Error::new(ErrorKind::NotFound, m!(ReadCommandError, name)))?
-          .clone(),
-      );
-      Ok::<(), Error>(())
-    };
-
-    if args.copy_info {
-      println!("--> {}", m!(CopyInfo));
-      copy_entry(RT_VERSION as u32)?;
-    }
-
-    if args.copy_icon {
-      println!("--> {}", m!(CopyIcon));
-      copy_entry(RT_ICON as u32)?;
-      copy_entry(RT_GROUP_ICON as u32)?;
-    }
-    image_resource = Some(resource)
-  }
-
-  if let Some(info) = args.set_info {
-    println!("--> {}: {info:?}", m!(WriteInfo));
-    let mut resource =
-      image_resource.unwrap_or_else(|| image.resource_directory().cloned().unwrap_or_default());
-
-    let mut version_info = resource
-      .get_version_info()
-      .map_err(|e| Error::new(ErrorKind::InvalidData, m!(ReadInfoError, e)))?
-      .unwrap_or_default();
-    if version_info.strings.is_empty() {
-      version_info.strings.push(VersionStringTable {
-        key: "040904b0".to_string(),
-        ..VersionStringTable::default()
-      })
-    }
-
-    for i in info {
-      let (key, value) = i
-        .split_once('=')
-        .ok_or(Error::new(ErrorKind::InvalidInput, m!(InvalidInputInfo, i)))?;
-      version_info.strings[0]
-        .strings
-        .insert(key.to_string(), value.to_string());
-      match key {
-        "FileVersion" => set_version(value, &mut version_info.info.file_version),
-        "ProductVersion" => set_version(value, &mut version_info.info.product_version),
-        _ => {}
-      }
-    }
-
-    resource
-      .set_version_info(&version_info)
-      .map_err(|e| Error::new(ErrorKind::InvalidData, m!(WriteInfoError, e)))?;
-    image_resource = Some(resource)
-  }
-
-  if let Some(icon) = args.set_icon {
-    println!("--> {}: {icon}", m!(WriteIcon));
-    let mut resource =
-      image_resource.unwrap_or_else(|| image.resource_directory().cloned().unwrap_or_default());
-    resource
-      .set_main_icon_file(&icon)
-      .map_err(|e| Error::new(ErrorKind::InvalidData, m!(WriteIconError, e)))?;
-    image_resource = Some(resource)
-  }
-
-  if let Some(manifest) = args.set_manifest {
-    println!("--> {}: {}", m!(WriteManifest), manifest.display());
-    let manifest = fs::read_to_string(manifest)?;
-    let mut resource =
-      image_resource.unwrap_or_else(|| image.resource_directory().cloned().unwrap_or_default());
-    resource
-      .set_manifest(&manifest)
-      .map_err(|e| Error::new(ErrorKind::InvalidData, m!(WriteManifestError, e)))?;
-    image_resource = Some(resource)
-  }
-
-  if let Some(resource) = image_resource {
-    println!("--> {}", m!(WriteResource));
-    image
-      .set_resource_directory(resource)
-      .map_err(|e| Error::new(ErrorKind::InvalidData, m!(WriteResourceError, e)))?;
-  }
-
-  let launcher_payload_offset = find_pe_offset(&image)?;
-  image
-    .write_writer(&mut output_file)
-    .map_err(|e| Error::new(ErrorKind::InvalidData, m!(WriteProgramError, e)))?;
-  let launcher_length = output_file.metadata()?.len();
-  println!("--> {} {}", m!(WriteProgram), show_length(launcher_length));
-
-  let mut launcher_payload = LauncherPayload {
-    depend: PayloadData {
-      offset: 0,
-      length: 0,
-      hash: 0,
-    },
-    image: PayloadData {
-      offset: launcher_length,
-      length: source_file.metadata()?.len(),
-      hash: 0,
-    },
-
-    exe_path: exe_path.to_string_lossy().to_string(),
-    exe_args,
-    exe_workdir: args.workdir.map(|s| s.to_string_lossy().to_string()),
-
-    exe_console: args.show_console,
-    exe_external: args.external,
-    exe_started_time: args.started_time,
-
-    exe_writable: if args.write {
+  let options = PackOptions {
+    source: args.source,
+    output: args.output,
+    command: args.command,
+    workdir: args.workdir,
+    compress_level: args.compress_level,
+    external: args.external,
+    no_depend: args.no_depend,
+    show_console: args.show_console,
+    req_admin: args.req_admin,
+    copy_info: args.copy_info,
+    copy_icon: args.copy_icon,
+    set_info,
+    set_icon: args.set_icon.map(PathBuf::from),
+    set_manifest: args.set_manifest,
+    use_mkdwarfs: args.use_mkdwarfs,
+    started_time: args.started_time,
+    writable: if args.write {
       WritableType::Save
     } else if args.write_temp {
       WritableType::Temp
@@ -374,106 +146,20 @@ fn main() -> Result<()> {
     },
   };
 
-  if !args.no_depend {
-    println!(
-      "--> {} {}",
-      m!(WriteDepend),
-      show_length(payload.depend.length)
-    );
-
-    launcher_payload.depend = PayloadData {
-      offset: launcher_length,
-      length: payload.depend.length,
-      hash: payload.depend.hash,
-    };
-    launcher_payload.image.offset = launcher_payload.depend.offset + payload.depend.length;
-
-    file.seek(SeekFrom::Start(payload.depend.offset))?;
-    let mut depend_file = file.try_clone()?.take(payload.depend.length);
-    copy(&mut depend_file, &mut output_file)?;
-  };
-
-  println!(
-    "--> {} {}",
-    m!(WriteImage),
-    show_length(launcher_payload.image.length)
-  );
-  source_file.seek(SeekFrom::Start(0))?;
-  // 只记录实际追加到产物中的镜像字节，避免两次读取之间源文件变化造成摘要错配。
-  launcher_payload.image.hash = copy_and_hash(
-    &mut source_file,
-    &mut output_file,
-    launcher_payload.image.length,
-  )?;
-
-  let payload_bytes = to_msgpack_vec(&launcher_payload)
-    .map_err(|e| Error::new(ErrorKind::InvalidData, m!(InfoSerializeError, e)))?;
-  let payload_offset = launcher_payload.image.offset + launcher_payload.image.length;
-  let payload_length = payload_bytes.len() as u64;
-  println!(
-    "--> {} {}: {:?}",
-    m!(WriteInfo),
-    show_length(payload_length),
-    launcher_payload
-  );
-  output_file.write_all(&payload_bytes)?;
-
-  println!(
-    "--> {} {}: {}",
-    m!(WriteInfoOffset),
-    launcher_payload_offset,
-    payload_offset
-  );
-  output_file.seek(SeekFrom::Start(launcher_payload_offset))?;
-  output_file.write_all(&payload_offset.to_le_bytes())?;
-  output_file.write_all(&payload_length.to_le_bytes())?;
-
-  output_file.flush()?;
-  println!(
-    "=> {} {}: {}",
-    m!(ProcessComplete),
-    show_length(output_file.metadata()?.len()),
-    output_path.display()
-  );
-  Ok(())
-}
-
-/// 确保输出路径以 `.exe` 结尾
-///
-/// 没有扩展名或扩展名不是 `exe` 时追加 `.exe`，其余情况原样返回。
-fn ensure_exe_extension(path: PathBuf) -> PathBuf {
-  if let Some(ext) = path.extension()
-    && ext.eq_ignore_ascii_case("exe")
-  {
-    return path;
-  }
-  let mut name = path.file_name().unwrap_or(OsStr::new("")).to_os_string();
-  name.push(".exe");
-  let mut path = path;
-  path.set_file_name(name);
-  path
-}
-
-/// 把 `a.b.c.d` 形式的字符串写入 PE 版本字段
-///
-/// 每段按 `u16` 解析，非法段按 0 处理，最多使用前 4 段。
-fn set_version(string: &str, version: &mut VersionU32) {
-  let mut v = [0u16; 4];
-  let mut n = 0;
-  for i in string.split('.') {
-    v[n] = i.parse().unwrap_or(0);
-    n += 1;
-    if n > 3 {
-      break;
+  pack(&options, |event| {
+    if let PackEvent::Log { kind, message } = event {
+      println!("{} {message}", kind.cli_prefix());
     }
-  }
-  version.major = (v[0] as u32) << 16 | v[1] as u32;
-  version.minor = (v[2] as u32) << 16 | v[3] as u32;
+    Ok(())
+  })?;
+  Ok(())
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use editpe::types::VersionU32;
+  use win_appimg::pack::{ensure_exe_extension, set_version};
 
   /// 解析版本号字符串，返回 `(major, minor)`
   fn version_of(string: &str) -> (u32, u32) {

@@ -18,6 +18,19 @@ pub use ::dwarfs_enc::section::CompressParam;
 
 include_lang!();
 
+/// 单次条目打包进度快照，供 GUI 或调用方展示实时进度或中止任务
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryProgress<'a> {
+  /// 当前刚处理完的镜像内路径
+  pub target: &'a Path,
+  /// 已处理的文件总数（含硬链接复用）
+  pub files_done: u64,
+  /// 已处理的目录总数
+  pub dirs_done: u64,
+  /// 已读取并送入分块器的文件原始总字节数
+  pub bytes_done: u64,
+}
+
 /// DwarFS 镜像打包器，把文件系统中的条目写入 `W`
 ///
 /// 指向同一个文件（同一 inode）的多个条目通过文件唯一标识识别并复用为硬链接，
@@ -43,6 +56,22 @@ impl<W: Write> Packer<W> {
   ///
   /// `path` 必须是目录，否则返回错误。之后仍可继续调用 [`Packer::add`] 追加条目。
   pub fn from(path: &Path, output: W, compress: CompressParam) -> Result<Self> {
+    Self::from_with_progress(path, output, compress, &mut |_| Ok(()))
+  }
+
+  /// 以 `path` 目录的元数据作为镜像根目录递归添加全部内容，并在每处理完一个条目时回调 `on_progress`
+  ///
+  /// 遍历顺序与写入的数据与 [`Packer::from`] 完全一致；
+  /// 当 `on_progress` 返回错误（如用户取消时返回 `ErrorKind::Interrupted`）会立即中止打包并原样向上返回错误。
+  pub fn from_with_progress<F>(
+    path: &Path,
+    output: W,
+    compress: CompressParam,
+    on_progress: &mut F,
+  ) -> Result<Self>
+  where
+    F: FnMut(&EntryProgress<'_>) -> Result<()>,
+  {
     let mut packer = Self::new(InodeMetadata::from(&path.metadata()?), output, compress)?;
     let mut stack = fs::read_dir(path)?
       .map(|i| {
@@ -55,7 +84,7 @@ impl<W: Write> Packer<W> {
         ))
       })
       .collect::<Result<Vec<(DirId, String, PathBuf, PathBuf)>>>()?;
-    packer.add_id(path, &mut stack)?;
+    packer.add_id_with_progress(path, &mut stack, on_progress)?;
     Ok(packer)
   }
 
@@ -115,6 +144,25 @@ impl<W: Write> Packer<W> {
     root: &Path,
     stack: &mut Vec<(DirId, String, PathBuf, PathBuf)>,
   ) -> Result<()> {
+    self.add_id_with_progress(root, stack, &mut |_| Ok(()))
+  }
+
+  /// 与 [`Packer::add_id`] 相同，但在每处理完一个条目后回调 `on_progress`
+  ///
+  /// `on_progress` 返回 `Err` 时立即中断后续处理并返回该错误。
+  pub fn add_id_with_progress<F>(
+    &mut self,
+    root: &Path,
+    stack: &mut Vec<(DirId, String, PathBuf, PathBuf)>,
+    on_progress: &mut F,
+  ) -> Result<()>
+  where
+    F: FnMut(&EntryProgress<'_>) -> Result<()>,
+  {
+    let mut files_done = 0u64;
+    let mut dirs_done = 0u64;
+    let mut bytes_done = 0u64;
+
     while let Some((parent, name, source, target)) = stack.pop() {
       let meta = fs::symlink_metadata(&source)?;
       let file_type = meta.file_type();
@@ -156,6 +204,7 @@ impl<W: Write> Packer<W> {
           .put_dir(parent, &name, &inode_meta)
           .map_err(|e| Error::other(m!(AddDirError, e)))?;
         self.dirs.insert(target.clone(), dir_id);
+        dirs_done = dirs_done.saturating_add(1);
         // 子项压栈，代替递归
         for i in fs::read_dir(&source)? {
           let entry = i?;
@@ -176,8 +225,16 @@ impl<W: Write> Packer<W> {
             .builder
             .put_hard_link(parent, &name, existing)
             .map_err(|e| Error::other(m!(AddHardLinkError, e)))?;
+          files_done = files_done.saturating_add(1);
+          on_progress(&EntryProgress {
+            target: &target,
+            files_done,
+            dirs_done,
+            bytes_done,
+          })?;
           continue;
         }
+        let file_len = meta.len();
         let mut f = fs::File::open(&source)?;
         let chunks = self
           .chunker
@@ -190,9 +247,18 @@ impl<W: Write> Packer<W> {
         if let Ok(key) = key {
           self.hardlinks.insert(key, file_id.into());
         }
+        files_done = files_done.saturating_add(1);
+        bytes_done = bytes_done.saturating_add(file_len);
       } else {
         eprintln!("==> {}: {}", m!(SkipUnsupportedFile), source.display());
       }
+
+      on_progress(&EntryProgress {
+        target: &target,
+        files_done,
+        dirs_done,
+        bytes_done,
+      })?;
     }
     Ok(())
   }
@@ -388,6 +454,49 @@ mod tests {
       read_to_string(&target.join("sub").join("inner.txt")),
       "inner content"
     );
+  }
+
+  #[test]
+  fn from_with_progress_reports_counts_and_supports_cancellation() {
+    let dir = tempdir();
+    write_file(&dir.path().join("one.bin"), b"1234");
+    write_file(&dir.path().join("sub").join("two.bin"), b"123456");
+
+    let out = NamedTempFile::new().unwrap();
+    let mut last_files = 0;
+    let mut last_dirs = 0;
+    let mut last_bytes = 0;
+    Packer::from_with_progress(
+      dir.path(),
+      out.reopen().unwrap(),
+      CompressParam::Zstd(1),
+      &mut |progress| {
+        last_files = progress.files_done;
+        last_dirs = progress.dirs_done;
+        last_bytes = progress.bytes_done;
+        Ok(())
+      },
+    )
+    .unwrap()
+    .finish()
+    .unwrap();
+
+    // 打包完成时应准确统计出 2 个文件、1 个子目录与共 10 字节原始数据
+    assert_eq!(last_files, 2);
+    assert_eq!(last_dirs, 1);
+    assert_eq!(last_bytes, 10);
+
+    // 回调返回 Interrupted 时应立即中断打包并原样传递错误类型
+    let cancelled = NamedTempFile::new().unwrap();
+    let err = Packer::from_with_progress(
+      dir.path(),
+      cancelled.reopen().unwrap(),
+      CompressParam::Zstd(1),
+      &mut |_| Err(Error::new(ErrorKind::Interrupted, "cancel")),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(err.kind(), ErrorKind::Interrupted);
   }
 
   #[test]
