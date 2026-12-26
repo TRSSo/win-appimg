@@ -374,6 +374,9 @@ CopiedToast:
 LogTitle:
   - Real-Time Build Log
   - 实时构建日志
+BtnScrollBottom:
+  - Bottom
+  - 底部
 BtnCopyLog:
   - Copy Log
   - 复制日志

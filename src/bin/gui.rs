@@ -17,9 +17,8 @@ use std::{
 
 use gpui::{
   App, Bounds, ClipboardItem, Context, Entity, ExternalPaths, FocusHandle, Focusable, Hsla,
-  KeyBinding, PathPromptOptions, ScrollStrategy, SharedString, Subscription, Task, TitlebarOptions,
-  UniformListScrollHandle, Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
-  svg, uniform_list,
+  KeyBinding, PathPromptOptions, ScrollHandle, SharedString, Subscription, Task, TitlebarOptions,
+  Window, WindowBounds, WindowOptions, actions, div, prelude::*, px, size, svg,
 };
 use gpui_platform::application;
 use input::{InputChanged, InputSubmitted, TextInput, bind_input_keys};
@@ -69,7 +68,7 @@ enum WorkspaceTab {
   Inspector,
 }
 
-/// 单条构建日志记录，供 `uniform_list` 虚拟列表渲染
+/// 单条构建日志记录，支持多行自动折行与实时滚动展示
 #[derive(Clone, Debug)]
 struct GuiLogLine {
   /// 前缀符号（`=>` / `-->` / `!->` / `ERR`）
@@ -198,7 +197,7 @@ struct WinAppImgGui {
   set_manifest_input: Entity<TextInput>,
   info_rows: Vec<VersionInfoFieldRow>,
 
-  // 右侧等效 CLI、构建遥测与虚拟日志流
+  // 右侧等效 CLI、构建遥测与实时日志滚动句柄
   cli_shell: CliShell,
   toast_message: Option<SharedString>,
   _toast_task: Option<Task<()>>,
@@ -206,7 +205,8 @@ struct WinAppImgGui {
   cancel_flag: Option<Arc<AtomicBool>>,
   _build_poll_task: Option<Task<()>>,
   logs: Vec<GuiLogLine>,
-  log_scroll: UniformListScrollHandle,
+  sidebar_scroll: ScrollHandle,
+  log_scroll: ScrollHandle,
 
   // 产物逆向检查器页签
   inspector_input: Entity<TextInput>,
@@ -332,7 +332,8 @@ impl WinAppImgGui {
       cancel_flag: None,
       _build_poll_task: None,
       logs: Vec::new(),
-      log_scroll: UniformListScrollHandle::new(),
+      sidebar_scroll: ScrollHandle::new(),
+      log_scroll: ScrollHandle::new(),
       inspector_input,
       inspector_scanning: false,
       inspector_result: None,
@@ -922,6 +923,7 @@ impl WinAppImgGui {
     println!("启动 GUI 打包任务: {options:?}");
 
     self.logs.clear();
+    self.log_scroll.scroll_to_bottom();
     let cancel_flag = Arc::new(AtomicBool::new(false));
     self.cancel_flag = Some(cancel_flag.clone());
 
@@ -1031,6 +1033,7 @@ impl WinAppImgGui {
     cx: &mut Context<Self>,
   ) {
     let mut changed = false;
+    let mut logs_updated = false;
     if let Some((files, dirs, bytes, target)) = latest_entry
       && let BuildRunState::Running {
         files_done,
@@ -1066,6 +1069,7 @@ impl WinAppImgGui {
             text: message.into(),
             tone,
           });
+          logs_updated = true;
         }
         PackEvent::Entry { .. } => {}
       }
@@ -1073,6 +1077,7 @@ impl WinAppImgGui {
 
     if let Some(res) = outcome {
       changed = true;
+      logs_updated = true;
       self.cancel_flag = None;
       match res {
         Ok(report) => {
@@ -1108,10 +1113,8 @@ impl WinAppImgGui {
     }
 
     if changed {
-      if !self.logs.is_empty() {
-        self
-          .log_scroll
-          .scroll_to_item(self.logs.len() - 1, ScrollStrategy::Bottom);
+      if logs_updated && !self.logs.is_empty() {
+        self.log_scroll.scroll_to_bottom();
       }
       cx.notify();
     }
@@ -2842,8 +2845,11 @@ impl WinAppImgGui {
       _ => {}
     }
 
-    // 等效 CLI 命令预览卡片
+    let control_card = control_card.flex_shrink_0();
+
+    // 等效 CLI 命令预览卡片（限制最大预览高度并支持内部纵向滚动，避免挤压下方日志区）
     let cli_card = section_card(palette)
+      .flex_shrink_0()
       .child(
         div()
           .flex()
@@ -2911,6 +2917,9 @@ impl WinAppImgGui {
       )
       .child(
         div()
+          .id("cli-preview-scroll")
+          .max_h(px(120.0))
+          .overflow_y_scroll()
           .p_2p5()
           .rounded_md()
           .bg(palette.input_bg)
@@ -2922,13 +2931,15 @@ impl WinAppImgGui {
           .child(cli_preview),
       );
 
-    // 虚拟列表实时日志卡片（支持上万行日志零掉帧滚动）
+    // 实时构建日志卡片（支持多行路径完整折行显示、内部纵向滚动与一键滚到底部）
     let log_count = self.logs.len();
     let log_card = section_card(palette)
       .flex_1()
-      .min_h(px(220.0))
+      .min_h(px(240.0))
+      .overflow_hidden()
       .child(
         div()
+          .flex_shrink_0()
           .flex()
           .flex_row()
           .items_center()
@@ -2939,6 +2950,21 @@ impl WinAppImgGui {
               .flex()
               .flex_row()
               .gap_1p5()
+              .when(log_count > 0, |el| {
+                el.child(
+                  render_secondary_btn(
+                    "btn-scroll-bottom",
+                    Some(icons::ARROW_DOWN),
+                    m!(BtnScrollBottom),
+                    palette,
+                  )
+                  .on_click(cx.listener(|this, _, _, cx| {
+                    this.sidebar_scroll.scroll_to_bottom();
+                    this.log_scroll.scroll_to_bottom();
+                    cx.notify();
+                  })),
+                )
+              })
               .child(
                 render_secondary_btn("btn-copy-logs", Some(icons::COPY), m!(BtnCopyLog), palette)
                   .on_click(cx.listener(|this, _, _, cx| {
@@ -2968,17 +2994,21 @@ impl WinAppImgGui {
       )
       .child(
         div()
+          .id("build-log-scroll")
           .flex_1()
+          .min_h(px(0.0))
           .w_full()
-          .p_2()
+          .p_2p5()
           .rounded_md()
           .bg(palette.input_bg)
           .border_1()
           .border_color(palette.border)
-          .overflow_hidden()
+          .overflow_y_scroll()
+          .track_scroll(&self.log_scroll)
           .child(if log_count == 0 {
             div()
               .size_full()
+              .min_h(px(150.0))
               .flex()
               .items_center()
               .justify_center()
@@ -2987,54 +3017,56 @@ impl WinAppImgGui {
               .child(m!(LogEmpty))
               .into_any_element()
           } else {
-            uniform_list(
-              "build-log-list",
-              log_count,
-              cx.processor(move |this, range: std::ops::Range<usize>, _window, _cx| {
-                let pal = Palette::for_mode(this.theme);
-                let mut rows = Vec::with_capacity(range.len());
-                for ix in range {
-                  let line = &this.logs[ix];
-                  let color = match line.tone {
-                    LogTone::Stage => pal.accent,
-                    LogTone::Step => pal.text,
-                    LogTone::Warning => pal.warning,
-                    LogTone::Success => pal.success,
-                    LogTone::Error => pal.danger,
-                  };
-                  rows.push(
+            div()
+              .w_full()
+              .flex()
+              .flex_col()
+              .gap_1()
+              .pb_2()
+              .children(self.logs.iter().enumerate().map(|(ix, line)| {
+                let color = match line.tone {
+                  LogTone::Stage => palette.accent,
+                  LogTone::Step => palette.text,
+                  LogTone::Warning => palette.warning,
+                  LogTone::Success => palette.success,
+                  LogTone::Error => palette.danger,
+                };
+                div()
+                  .id(("log-row", ix))
+                  .w_full()
+                  .py_0p5()
+                  .flex()
+                  .flex_row()
+                  .items_start()
+                  .gap_2()
+                  .text_size(px(11.5))
+                  .line_height(px(18.0))
+                  .child(
                     div()
-                      .id(("log-row", ix))
-                      .h(px(22.0))
-                      .w_full()
-                      .flex()
-                      .flex_row()
-                      .items_center()
-                      .gap_2()
-                      .text_size(px(11.5))
-                      .overflow_hidden()
-                      .child(
-                        div()
-                          .w(px(28.0))
-                          .font_weight(gpui::FontWeight::BOLD)
-                          .text_color(color)
-                          .child(line.prefix),
-                      )
-                      .child(div().flex_1().text_color(color).child(line.text.clone())),
-                  );
-                }
-                rows
-              }),
-            )
-            .track_scroll(&self.log_scroll)
-            .size_full()
-            .into_any_element()
+                      .w(px(28.0))
+                      .flex_shrink_0()
+                      .font_weight(gpui::FontWeight::BOLD)
+                      .text_color(color)
+                      .child(line.prefix),
+                  )
+                  .child(
+                    div()
+                      .flex_1()
+                      .min_w(px(0.0))
+                      .text_color(color)
+                      .child(line.text.clone()),
+                  )
+              }))
+              .into_any_element()
           }),
       );
 
     div()
+      .id("builder-right-scroll")
       .w(px(420.0))
       .h_full()
+      .overflow_y_scroll()
+      .track_scroll(&self.sidebar_scroll)
       .p_4()
       .bg(palette.panel_bg)
       .border_l_1()

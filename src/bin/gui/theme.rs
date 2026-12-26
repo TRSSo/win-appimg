@@ -153,6 +153,8 @@ pub mod icons {
   pub const PLUS: &str = "icons/plus.svg";
   /// 重置/刷新图标
   pub const REFRESH: &str = "icons/refresh.svg";
+  /// 向下滚动到底部箭头图标
+  pub const ARROW_DOWN: &str = "icons/arrow-down.svg";
 }
 
 /// 编译期内嵌的轻量级 SVG 资产源，使 `cargo package` 无需依赖外部图标目录即可独立运行
@@ -197,6 +199,9 @@ impl AssetSource for EmbeddedAssets {
       icons::REFRESH => Some(
         br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>"#,
       ),
+      icons::ARROW_DOWN => Some(
+        br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>"#,
+      ),
       _ => None,
     };
     Ok(svg.map(Cow::Borrowed))
@@ -216,6 +221,7 @@ impl AssetSource for EmbeddedAssets {
       icons::TRASH.into(),
       icons::PLUS.into(),
       icons::REFRESH.into(),
+      icons::ARROW_DOWN.into(),
     ])
   }
 }
