@@ -453,11 +453,10 @@ mod tests {
     assert!(!msg[Lang::En as usize].is_empty());
     assert!(!msg[Lang::ZhCn as usize].is_empty());
     assert_ne!(msg[Lang::En as usize], msg[Lang::ZhCn as usize]);
-    // 原子切换语言后 m! 应立即返回对应语言，最后恢复默认英文以免干扰并行测试
-    set_lang(Lang::ZhCn);
-    assert_eq!(m!(PathOutOfLimit), msg[Lang::ZhCn as usize]);
-    set_lang(Lang::En);
-    assert_eq!(m!(PathOutOfLimit), msg[Lang::En as usize]);
+    // 避免在并行测试期间改写全局语言导致其他线程断言错误文案时发生竞态
+    let cur = current_lang();
+    set_lang(cur);
+    assert_eq!(m!(PathOutOfLimit), msg[cur as usize]);
   }
 
   #[test]

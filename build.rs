@@ -238,7 +238,13 @@ fn main() -> Result<(), Box<dyn error::Error>> {
 
   #[cfg(all(
     windows,
-    any(feature = "launcher", feature = "post_build", feature = "gui")
+    any(
+      feature = "cli",
+      feature = "gui",
+      feature = "depend",
+      feature = "launcher",
+      feature = "post_build"
+    )
   ))]
   {
     // build_i18n 已声明过 rerun-if-changed，Cargo 不再默认监视整个包，
@@ -271,13 +277,38 @@ fn main() -> Result<(), Box<dyn error::Error>> {
     .map_err(|e| format!("转换图标失败: {e}"))?;
     res.set_icon(&tempfile.path().to_string_lossy());
 
-    let manifest = fs::read_to_string(path.join("manifest.xml"))?
-      .replace("0.0.0.0", concat!(env!("CARGO_PKG_VERSION"), ".0"));
-    let manifest = Regex::new(r"(>?)\s+(<|/?>)")?.replace_all(&manifest, "$1$2");
-    let manifest = Regex::new(r"\s+")?.replace_all(&manifest, " ");
-    res.set_manifest(&manifest);
+    // `gpui` 在 Windows 上默认启用 `windows-manifest`，已向链接它的目标写入 `1 RT_MANIFEST`；
+    // 若再通过全局 `res.compile()` 注入同 ID 清单，链接 `gui` 或其测试目标时会触发 `CVT1100` 重复资源错误。
+    // 因此对 `gui` 仅编译图标与版本信息，其余独立二进制按目标分别写入完整清单资源。
+    #[cfg(feature = "gui")]
+    res.compile_for("gui")?;
 
-    res.compile()?
+    #[cfg(any(
+      feature = "cli",
+      feature = "depend",
+      feature = "launcher",
+      feature = "post_build"
+    ))]
+    {
+      let manifest = fs::read_to_string(path.join("manifest.xml"))?
+        .replace("0.0.0.0", concat!(env!("CARGO_PKG_VERSION"), ".0"));
+      let manifest = Regex::new(r"(>?)\s+(<|/?>)")?.replace_all(&manifest, "$1$2");
+      let manifest = Regex::new(r"\s+")?.replace_all(&manifest, " ");
+      res.set_manifest(&manifest);
+
+      for bin in [
+        #[cfg(feature = "cli")]
+        "cli",
+        #[cfg(feature = "depend")]
+        "depend",
+        #[cfg(feature = "launcher")]
+        "launcher",
+        #[cfg(feature = "post_build")]
+        "post_build",
+      ] {
+        res.compile_for(bin)?;
+      }
+    }
   }
   Ok(())
 }
