@@ -163,8 +163,11 @@ SecImageTitle:
   - 3. DwarFS Compression & Writable Layer
   - 3. DwarFS 镜像压缩与可写层模式
 CompressLabel:
-  - "ZSTD Compression Level (-c, --compress-level): {}"
-  - "ZSTD 压缩等级（-c, --compress-level）：{}"
+  - "ZSTD Compression Level (-c, --compress-level, 1–22): {}"
+  - "ZSTD 压缩等级（-c, --compress-level，1–22）：{}"
+MkdwarfsCompressLabel:
+  - "mkdwarfs Compression Level (-c, --compress-level, 1–9): {}"
+  - "mkdwarfs 压缩等级（-c, --compress-level，1–9）：{}"
 CompressSkippedNote:
   - Source is an existing file — reused directly without repacking
   - 当前源为已有镜像文件，打包时将直接复用并跳过压缩步骤
@@ -180,15 +183,27 @@ PresetHigh:
 PresetUltra:
   - 22 Ultra (Default)
   - 22 极限（默认）
+MkPresetFast:
+  - 3 Fast
+  - 3 快速
+MkPresetFastMount:
+  - 6 Fast Mount
+  - 6 快挂
+MkPresetDefault:
+  - 7 Default (Recommended)
+  - 7 默认推荐
+WarnMkdwarfsLzma:
+  - "Not recommended: mkdwarfs levels 8–9 switch to LZMA (~10x slower access) and disable compatibility mode (ZSTD only). Level 7 or lower is recommended."
+  - "不推荐使用 8–9 级：mkdwarfs 在 8+ 等级会切换为 LZMA 压缩（访问慢约一个数量级），且会导致无法使用兼容模式（仅支持 ZSTD），建议使用默认的 7 级或以下。"
 OptMkdwarfs:
   - Use External mkdwarfs (--use-mkdwarfs)
   - 调用外部 mkdwarfs 构建镜像（--use-mkdwarfs）
 MkdwarfsFound:
-  - External mkdwarfs detected in PATH; uses mkdwarfs instead of built-in dwarfs-enc
-  - 已在系统 PATH 中检测到 mkdwarfs，开启后将调用外部工具替代内置打包器
+  - "External mkdwarfs detected in PATH; uses level 1–9 (default 7; 8+ LZMA disables compatibility mode)"
+  - "已在系统 PATH 中检测到 mkdwarfs；启用后压缩等级为 1–9（默认 7，不推荐 8+，因 LZMA 将无法使用兼容模式）"
 MkdwarfsMissing:
-  - External mkdwarfs NOT found in PATH; built-in dwarfs-enc packer is recommended
-  - 当前系统 PATH 中未检测到 mkdwarfs，建议使用内置 dwarfs-enc 打包器
+  - "External mkdwarfs NOT found in PATH (level 1–9, default 7); built-in ZSTD packer is recommended"
+  - "当前系统 PATH 中未检测到 mkdwarfs（压缩等级 1–9，默认 7），建议使用内置 ZSTD 打包器"
 WritableTitle:
   - Writable Layer Mode (OverlayFS)
   - 可写层模式（OverlayFS，不需要写镜像内路径时优先保持默认只读直挂）
@@ -284,6 +299,12 @@ WarnAbsCmd:
 WarnAbsWorkdir:
   - "Warning: Working directory is an absolute path"
   - "警告：工作目录为绝对路径，可能降低跨机器可移植性"
+WarnPreflightMkdwarfsLzma:
+  - "Warning: mkdwarfs level {} (8+) uses LZMA and disables compatibility mode"
+  - "警告：mkdwarfs 压缩等级 {}（8+）使用 LZMA 压缩，将无法使用兼容模式"
+ErrInvalidCompressLevel:
+  - "Compression level {} is out of range ({}..={})"
+  - "压缩等级 {} 超出有效范围 ({}..={})"
 ErrMissingSource:
   - Select an existing source directory or .dwarfs file
   - 请选择存在的源应用目录或 .dwarfs 镜像文件

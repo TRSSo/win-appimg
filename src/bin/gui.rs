@@ -26,11 +26,13 @@ use theme::{EmbeddedAssets, Palette, ThemeMode, icons};
 use win_appimg::{
   current_lang, format_args, include_lang,
   pack::{
-    ArtifactInspection, CliShell, DEFAULT_COMPRESS_LEVEL, DetectedCarrier, MAX_COMPRESS_LEVEL,
-    MIN_COMPRESS_LEVEL, PackEvent, PackLogKind, PackOptions, PackReport, PackStage, PayloadCarrier,
-    SUBSYSTEM_WINDOWS_CUI, SourceKind, SourceSummary, cancelled_error, detect_default_carrier,
-    ensure_exe_extension, format_cli_command, has_mkdwarfs_in_path, inspect_artifact,
-    pack_with_carrier, parse_version_segments, scan_source_summary, split_command_line,
+    ArtifactInspection, CliShell, DEFAULT_COMPRESS_LEVEL, DetectedCarrier,
+    MKDWARFS_DEFAULT_COMPRESS_LEVEL, MKDWARFS_LZMA_WARN_LEVEL, MKDWARFS_MAX_COMPRESS_LEVEL,
+    MKDWARFS_MIN_COMPRESS_LEVEL, PackEvent, PackLogKind, PackOptions, PackReport, PackStage,
+    PayloadCarrier, SUBSYSTEM_WINDOWS_CUI, SourceKind, SourceSummary, cancelled_error,
+    compress_level_bounds, detect_default_carrier, ensure_exe_extension, format_cli_command,
+    has_mkdwarfs_in_path, inspect_artifact, pack_with_carrier, parse_version_segments,
+    scan_source_summary, split_command_line,
   },
   payload::{WritableType, show_length},
   set_lang,
@@ -2023,19 +2025,37 @@ impl WinAppImgGui {
     }
   }
 
-  /// 渲染第 3 组卡片：ZSTD 1–22 压缩等级滑块档位、`--use-mkdwarfs` 与 4 种可写层单选卡片
+  /// 渲染第 3 组卡片：内置 ZSTD（1–22，默认 22）/ `mkdwarfs`（1–9，默认 7）自适应压缩等级与 4 种可写层单选卡片
   fn render_image_section(&self, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
     let source_is_file = matches!(
       self.source_summary.as_ref().map(|s| s.kind),
       Some(SourceKind::DwarfsArchive | SourceKind::RawFile)
     );
 
-    let presets = [
+    let (min_lvl, max_lvl) = compress_level_bounds(self.use_mkdwarfs);
+    let compress_title = if self.use_mkdwarfs {
+      m!(MkdwarfsCompressLabel, self.compress_level)
+    } else {
+      m!(CompressLabel, self.compress_level)
+    };
+    let zstd_presets = [
       (3, m!(PresetFast)),
       (7, m!(PresetBalanced)),
       (15, m!(PresetHigh)),
       (22, m!(PresetUltra)),
     ];
+    let mk_presets = [
+      (3, m!(MkPresetFast)),
+      (6, m!(MkPresetFastMount)),
+      (7, m!(MkPresetDefault)),
+    ];
+    let presets: &[(i32, &str)] = if self.use_mkdwarfs {
+      &mk_presets
+    } else {
+      &zstd_presets
+    };
+    let show_mk_lzma_warn =
+      !source_is_file && self.use_mkdwarfs && self.compress_level >= MKDWARFS_LZMA_WARN_LEVEL;
 
     let mkdwarfs_desc = if self.mkdwarfs_available {
       m!(MkdwarfsFound)
@@ -2078,7 +2098,11 @@ impl WinAppImgGui {
           .rounded_md()
           .bg(palette.subtle_bg)
           .border_1()
-          .border_color(palette.border)
+          .border_color(if show_mk_lzma_warn {
+            palette.warning
+          } else {
+            palette.border
+          })
           .flex()
           .flex_col()
           .gap_2p5()
@@ -2086,57 +2110,55 @@ impl WinAppImgGui {
             div()
               .flex()
               .flex_row()
+              .flex_wrap()
               .items_center()
               .justify_between()
+              .gap_2()
               .child(
                 div()
                   .text_size(px(12.5))
                   .font_weight(gpui::FontWeight::MEDIUM)
                   .text_color(palette.text)
-                  .child(m!(CompressLabel, self.compress_level)),
+                  .child(compress_title),
               )
-              .child(
-                div()
-                  .flex()
-                  .flex_row()
-                  .gap_1p5()
-                  .children(presets.into_iter().map(|(lvl, label)| {
-                    let active = self.compress_level == lvl && !source_is_file;
-                    div()
-                      .id(("preset-lvl", lvl as usize))
-                      .px_2()
-                      .py_0p5()
-                      .rounded_md()
-                      .cursor_pointer()
-                      .border_1()
-                      .border_color(if active {
-                        palette.accent
-                      } else {
-                        palette.border
-                      })
-                      .bg(if active {
-                        palette.accent_soft
-                      } else {
-                        palette.card_bg
-                      })
-                      .text_size(px(11.5))
-                      .text_color(if active {
-                        palette.accent
-                      } else {
-                        palette.text_muted
-                      })
-                      .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.is_building() {
-                          this.compress_level = lvl;
-                          cx.notify();
-                        }
-                      }))
-                      .child(label)
-                  })),
-              ),
+              .child(div().flex().flex_row().flex_wrap().gap_1p5().children(
+                presets.iter().copied().map(|(lvl, label)| {
+                  let active = self.compress_level == lvl && !source_is_file;
+                  div()
+                    .id(("preset-lvl", lvl as usize))
+                    .px_2()
+                    .py_0p5()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(if active {
+                      palette.accent
+                    } else {
+                      palette.border
+                    })
+                    .bg(if active {
+                      palette.accent_soft
+                    } else {
+                      palette.card_bg
+                    })
+                    .text_size(px(11.5))
+                    .text_color(if active {
+                      palette.accent
+                    } else {
+                      palette.text_muted
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                      if !this.is_building() {
+                        this.compress_level = lvl;
+                        cx.notify();
+                      }
+                    }))
+                    .child(label)
+                }),
+              )),
           )
           .child(
-            // 1..=22 全部等级可视化直选点阵条，支持单击任意等级及两侧 - / + 微调
+            // 按当前打包后端动态展示 1..=22（ZSTD）或 1..=9（mkdwarfs）等级点阵条，8–9 级以琥珀色提示 LZMA 风险
             div()
               .flex()
               .flex_row()
@@ -2144,17 +2166,28 @@ impl WinAppImgGui {
               .gap_1()
               .child(
                 render_secondary_btn("btn-lvl-dec", None, "−", palette).on_click(cx.listener(
-                  |this, _, _, cx| {
-                    if !this.is_building() && this.compress_level > MIN_COMPRESS_LEVEL {
+                  move |this, _, _, cx| {
+                    if !this.is_building() && this.compress_level > min_lvl {
                       this.compress_level -= 1;
                       cx.notify();
                     }
                   },
                 )),
               )
-              .children((MIN_COMPRESS_LEVEL..=MAX_COMPRESS_LEVEL).map(|lvl| {
+              .children((min_lvl..=max_lvl).map(|lvl| {
                 let filled = lvl <= self.compress_level && !source_is_file;
                 let exact = lvl == self.compress_level && !source_is_file;
+                let is_lzma_tier = self.use_mkdwarfs && lvl >= MKDWARFS_LZMA_WARN_LEVEL;
+                let active_fg = if is_lzma_tier {
+                  palette.warning
+                } else {
+                  palette.accent
+                };
+                let active_soft = if is_lzma_tier {
+                  palette.warning_soft
+                } else {
+                  palette.accent_soft
+                };
                 div()
                   .id(("zstd-step", lvl as usize))
                   .flex_1()
@@ -2165,23 +2198,23 @@ impl WinAppImgGui {
                   .items_center()
                   .justify_center()
                   .border_1()
-                  .border_color(if exact {
-                    palette.accent
+                  .border_color(if exact || (is_lzma_tier && !source_is_file) {
+                    active_fg
                   } else {
                     palette.border
                   })
                   .bg(if exact {
-                    palette.accent
+                    active_fg
                   } else if filled {
-                    palette.accent_soft
+                    active_soft
                   } else {
                     palette.card_bg
                   })
                   .text_size(px(10.0))
                   .text_color(if exact {
                     palette.on_accent
-                  } else if filled {
-                    palette.accent
+                  } else if filled || (is_lzma_tier && !source_is_file) {
+                    active_fg
                   } else {
                     palette.text_muted
                   })
@@ -2195,8 +2228,8 @@ impl WinAppImgGui {
               }))
               .child(
                 render_secondary_btn("btn-lvl-inc", None, "+", palette).on_click(cx.listener(
-                  |this, _, _, cx| {
-                    if !this.is_building() && this.compress_level < MAX_COMPRESS_LEVEL {
+                  move |this, _, _, cx| {
+                    if !this.is_building() && this.compress_level < max_lvl {
                       this.compress_level += 1;
                       cx.notify();
                     }
@@ -2204,6 +2237,20 @@ impl WinAppImgGui {
                 )),
               ),
           )
+          .when(show_mk_lzma_warn, |el| {
+            el.child(
+              div()
+                .px_2p5()
+                .py_1p5()
+                .rounded_md()
+                .bg(palette.warning_soft)
+                .border_1()
+                .border_color(palette.warning)
+                .text_size(px(11.5))
+                .text_color(palette.warning)
+                .child(m!(WarnMkdwarfsLzma)),
+            )
+          })
           .when(source_is_file, |el| {
             el.child(
               div()
@@ -2222,6 +2269,8 @@ impl WinAppImgGui {
         cx.listener(|this, _, _, cx| {
           if !this.is_building() {
             this.use_mkdwarfs = !this.use_mkdwarfs;
+            this.compress_level =
+              switch_mkdwarfs_compress_level(this.compress_level, this.use_mkdwarfs);
             cx.notify();
           }
         }),
@@ -3786,7 +3835,45 @@ fn evaluate_preflight(opts: &PackOptions, carrier_ready: bool) -> PreflightValid
     errors.push(m!(ErrInvalidInfoKey).to_string());
   }
 
+  let (min_lvl, max_lvl) = compress_level_bounds(opts.use_mkdwarfs);
+  if !(min_lvl..=max_lvl).contains(&opts.compress_level) {
+    errors.push(m!(
+      ErrInvalidCompressLevel,
+      opts.compress_level,
+      min_lvl,
+      max_lvl
+    ));
+  } else if !opts.source.is_file()
+    && opts.use_mkdwarfs
+    && opts.compress_level >= MKDWARFS_LZMA_WARN_LEVEL
+  {
+    warnings.push(m!(WarnPreflightMkdwarfsLzma, opts.compress_level));
+  }
+
   PreflightValidation { errors, warnings }
+}
+
+/// 切换 `--use-mkdwarfs` 开关时自动同步压缩等级默认值与上限
+///
+/// - 开启 `mkdwarfs` 时：若当前处于内置默认等级 `22` 或超出 `1..=9`，自动切换为 `mkdwarfs` 默认等级 `7`；
+/// - 关闭 `mkdwarfs` 时：若当前处于 `mkdwarfs` 默认等级 `7` 或超出 `1..=22`，自动恢复为内置默认等级 `22`。
+fn switch_mkdwarfs_compress_level(current_level: i32, next_use_mkdwarfs: bool) -> i32 {
+  if next_use_mkdwarfs {
+    if current_level == DEFAULT_COMPRESS_LEVEL
+      || !(MKDWARFS_MIN_COMPRESS_LEVEL..=MKDWARFS_MAX_COMPRESS_LEVEL).contains(&current_level)
+    {
+      MKDWARFS_DEFAULT_COMPRESS_LEVEL
+    } else {
+      current_level
+    }
+  } else if current_level == MKDWARFS_DEFAULT_COMPRESS_LEVEL
+    || !((compress_level_bounds(false).0)..=(compress_level_bounds(false).1))
+      .contains(&current_level)
+  {
+    DEFAULT_COMPRESS_LEVEL
+  } else {
+    current_level
+  }
 }
 
 /// 根据源目录或源 `.dwarfs` 文件名自动推导默认输出 `.exe` 路径
@@ -3965,5 +4052,53 @@ mod tests {
       suggest_output_from_source(&archive).unwrap(),
       dir.path().join("bundle.exe").to_string_lossy()
     );
+  }
+
+  #[test]
+  fn switch_mkdwarfs_compress_level_syncs_defaults_and_clamps_range() {
+    // 从内置默认 22 或高压 15 开启 --use-mkdwarfs 时自动切换到默认推荐等级 7
+    assert_eq!(switch_mkdwarfs_compress_level(22, true), 7);
+    assert_eq!(switch_mkdwarfs_compress_level(15, true), 7);
+    // 用户先前显式选了 1..=9 内的非 22 等级（如 6）则原样保留
+    assert_eq!(switch_mkdwarfs_compress_level(6, true), 6);
+
+    // 从 mkdwarfs 默认 7 切回内置打包器时自动恢复默认 22，自定义等级（如 3）则保留
+    assert_eq!(switch_mkdwarfs_compress_level(7, false), 22);
+    assert_eq!(switch_mkdwarfs_compress_level(3, false), 3);
+  }
+
+  #[test]
+  fn evaluate_preflight_validates_mkdwarfs_bounds_and_warns_on_lzma_levels() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("app.exe"), b"stub").unwrap();
+
+    let mut opts = PackOptions {
+      source: dir.path().to_path_buf(),
+      output: dir.path().join("dist.exe"),
+      command: vec!["app.exe".to_string()],
+      use_mkdwarfs: true,
+      compress_level: 7,
+      ..PackOptions::default()
+    };
+
+    // mkdwarfs 默认等级 7：无错误且无警告
+    let ok_7 = evaluate_preflight(&opts, true);
+    assert!(ok_7.errors.is_empty());
+    assert!(ok_7.warnings.is_empty());
+
+    // mkdwarfs 等级 8 与 9：允许继续构建，但必须给出 LZMA 破坏兼容模式的非阻塞警告
+    for lvl in [8, 9] {
+      opts.compress_level = lvl;
+      let warn_res = evaluate_preflight(&opts, true);
+      assert!(warn_res.errors.is_empty());
+      assert_eq!(warn_res.warnings.len(), 1);
+      assert!(warn_res.warnings[0].contains("LZMA"));
+    }
+
+    // mkdwarfs 等级 10 超出 1..=9：必须作为阻塞错误拦截
+    opts.compress_level = 10;
+    let err_10 = evaluate_preflight(&opts, true);
+    assert_eq!(err_10.errors.len(), 1);
+    assert!(err_10.errors[0].contains("1..=9"));
   }
 }

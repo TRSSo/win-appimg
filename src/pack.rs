@@ -37,14 +37,60 @@ pub const SUBSYSTEM_WINDOWS_GUI: u16 = 2;
 /// 启动程序默认编译为 GUI（`2`），启用 `--show-console` 时改写为该值。
 pub const SUBSYSTEM_WINDOWS_CUI: u16 = 3;
 
-/// 默认 ZSTD 压缩等级，与 CLI `-c` 默认值保持一致
+/// 内置打包器（ZSTD）默认压缩等级，与 CLI 默认 `-c` 值保持一致
 pub const DEFAULT_COMPRESS_LEVEL: i32 = 22;
 
-/// ZSTD 支持的最小压缩等级
+/// 内置打包器（ZSTD）支持的最小压缩等级
 pub const MIN_COMPRESS_LEVEL: i32 = 1;
 
-/// ZSTD 支持的最大压缩等级
+/// 内置打包器（ZSTD）支持的最大压缩等级
 pub const MAX_COMPRESS_LEVEL: i32 = 22;
+
+/// 调用外部 `mkdwarfs` 时的默认压缩等级（`mkdwarfs` 官方默认推荐等级 `7`）
+pub const MKDWARFS_DEFAULT_COMPRESS_LEVEL: i32 = 7;
+
+/// 外部 `mkdwarfs` 支持的最小压缩等级
+pub const MKDWARFS_MIN_COMPRESS_LEVEL: i32 = 1;
+
+/// 外部 `mkdwarfs` 支持的最大压缩等级
+pub const MKDWARFS_MAX_COMPRESS_LEVEL: i32 = 9;
+
+/// 外部 `mkdwarfs` 切换为 LZMA 压缩的起始等级（`8` 和 `9` 会导致无法使用兼容模式）
+pub const MKDWARFS_LZMA_WARN_LEVEL: i32 = 8;
+
+/// 返回指定打包后端对应的默认压缩等级（内置 ZSTD 为 `22`，外部 `mkdwarfs` 为 `7`）
+pub const fn default_compress_level(use_mkdwarfs: bool) -> i32 {
+  if use_mkdwarfs {
+    MKDWARFS_DEFAULT_COMPRESS_LEVEL
+  } else {
+    DEFAULT_COMPRESS_LEVEL
+  }
+}
+
+/// 返回指定打包后端支持的压缩等级闭区间 `(min, max)`（内置 ZSTD 为 `(1, 22)`，外部 `mkdwarfs` 为 `(1, 9)`）
+pub const fn compress_level_bounds(use_mkdwarfs: bool) -> (i32, i32) {
+  if use_mkdwarfs {
+    (MKDWARFS_MIN_COMPRESS_LEVEL, MKDWARFS_MAX_COMPRESS_LEVEL)
+  } else {
+    (MIN_COMPRESS_LEVEL, MAX_COMPRESS_LEVEL)
+  }
+}
+
+/// 解析并校验最终生效的压缩等级
+///
+/// `level` 为 `None` 时按 `use_mkdwarfs` 返回对应默认值（内置 ZSTD 为 `22`，外部 `mkdwarfs` 为 `7`）；
+/// 超出对应有效区间（`1..=22` 或 `1..=9`）时返回 `ErrorKind::InvalidInput`。
+pub fn resolve_compress_level(level: Option<i32>, use_mkdwarfs: bool) -> Result<i32> {
+  let resolved = level.unwrap_or_else(|| default_compress_level(use_mkdwarfs));
+  let (min_level, max_level) = compress_level_bounds(use_mkdwarfs);
+  if !(min_level..=max_level).contains(&resolved) {
+    return Err(Error::new(
+      ErrorKind::InvalidInput,
+      m!(InvalidCompressLevel, resolved, min_level, max_level),
+    ));
+  }
+  Ok(resolved)
+}
 
 /// 扫描源目录或镜像时最多收集的候选可执行文件数量，避免巨型目录占用过多内存
 const MAX_CANDIDATE_EXECUTABLES: usize = 64;
@@ -60,7 +106,7 @@ pub struct PackOptions {
   pub command: Vec<String>,
   /// 应用工作目录（`-w, --workdir`），相对路径相对镜像挂载点解析
   pub workdir: Option<PathBuf>,
-  /// ZSTD 压缩等级（`-c, --compress-level`，有效范围 `1..=22`）
+  /// 压缩等级（`-c, --compress-level`：内置 ZSTD 为 `1..=22` 默认 `22`；`--use-mkdwarfs` 为 `1..=9` 默认 `7`）
   pub compress_level: i32,
   /// 是否启动外部系统程序（`-e, --external`）
   pub external: bool,
@@ -473,7 +519,7 @@ where
 
 /// 使用指定的 [`PayloadCarrier`] 执行完整打包流水线，并通过 `on_event` 推送实时日志与进度
 ///
-/// - 压缩等级不在 `1..=22`、启动命令为空、输出路径为空或 `set_info` 键名为空时返回 `ErrorKind::InvalidInput`
+/// - 压缩等级超出当前打包器支持区间（内置 ZSTD 为 `1..=22`，`--use-mkdwarfs` 为 `1..=9`）、启动命令为空、输出路径为空或 `set_info` 键名为空时返回 `ErrorKind::InvalidInput`
 /// - 源路径、启动程序、图标或清单文件不存在时返回 `ErrorKind::NotFound`
 /// - `on_event` 返回错误（例如 `ErrorKind::Interrupted`）时立即终止，并自动清理尚未写完的输出文件
 pub fn pack_with_carrier<F>(
@@ -484,12 +530,7 @@ pub fn pack_with_carrier<F>(
 where
   F: FnMut(PackEvent) -> Result<()>,
 {
-  if !(MIN_COMPRESS_LEVEL..=MAX_COMPRESS_LEVEL).contains(&options.compress_level) {
-    return Err(Error::new(
-      ErrorKind::InvalidInput,
-      m!(InvalidCompressLevel, options.compress_level),
-    ));
-  }
+  resolve_compress_level(Some(options.compress_level), options.use_mkdwarfs)?;
   if options.output.as_os_str().is_empty() {
     return Err(Error::new(ErrorKind::InvalidInput, m!(EmptyOutputPath)));
   }
@@ -537,6 +578,13 @@ where
     )?;
     let temp_file = tempfile::tempfile()?;
     if options.use_mkdwarfs {
+      if options.compress_level >= MKDWARFS_LZMA_WARN_LEVEL {
+        emit_log(
+          on_event,
+          PackLogKind::Warning,
+          m!(MkdwarfsLzmaWarning, options.compress_level),
+        )?;
+      }
       if !Command::new("mkdwarfs")
         .arg("-l")
         .arg(options.compress_level.to_string())
@@ -1317,7 +1365,7 @@ pub fn format_cli_command(options: &PackOptions, shell: CliShell) -> String {
     tokens.push(quote_arg(&workdir.to_string_lossy(), shell));
   }
 
-  if options.compress_level != DEFAULT_COMPRESS_LEVEL {
+  if options.compress_level != default_compress_level(options.use_mkdwarfs) {
     tokens.push("-c".to_string());
     tokens.push(options.compress_level.to_string());
   }
@@ -1815,5 +1863,143 @@ mod tests {
         .kind(),
       ErrorKind::InvalidInput
     );
+  }
+
+  #[test]
+  fn resolve_compress_level_applies_mode_defaults_and_bounds() {
+    // 内置 ZSTD 模式默认 22，有效范围 1..=22
+    assert_eq!(resolve_compress_level(None, false).unwrap(), 22);
+    assert_eq!(resolve_compress_level(Some(1), false).unwrap(), 1);
+    assert_eq!(resolve_compress_level(Some(22), false).unwrap(), 22);
+    assert_eq!(
+      resolve_compress_level(Some(0), false).unwrap_err().kind(),
+      ErrorKind::InvalidInput
+    );
+    assert_eq!(
+      resolve_compress_level(Some(23), false).unwrap_err().kind(),
+      ErrorKind::InvalidInput
+    );
+
+    // --use-mkdwarfs 模式默认 7，有效范围 1..=9
+    assert_eq!(resolve_compress_level(None, true).unwrap(), 7);
+    assert_eq!(resolve_compress_level(Some(1), true).unwrap(), 1);
+    assert_eq!(resolve_compress_level(Some(9), true).unwrap(), 9);
+    assert_eq!(
+      resolve_compress_level(Some(0), true).unwrap_err().kind(),
+      ErrorKind::InvalidInput
+    );
+    assert_eq!(
+      resolve_compress_level(Some(10), true).unwrap_err().kind(),
+      ErrorKind::InvalidInput
+    );
+    assert_eq!(
+      resolve_compress_level(Some(22), true).unwrap_err().kind(),
+      ErrorKind::InvalidInput
+    );
+  }
+
+  #[test]
+  fn format_cli_command_omits_compress_flag_at_each_mode_default() {
+    // 内置 ZSTD 在默认 22 时省略 `-c`，非 22（如 7）时显式输出 `-c 7`
+    let builtin_def = PackOptions {
+      source: PathBuf::from("myapp"),
+      output: PathBuf::from("dist/MyApp"),
+      command: vec!["app.exe".to_string()],
+      compress_level: 22,
+      use_mkdwarfs: false,
+      ..PackOptions::default()
+    };
+    assert_eq!(
+      format_cli_command(&builtin_def, CliShell::Bash),
+      "win-appimg-cli myapp dist/MyApp -- app.exe"
+    );
+
+    // --use-mkdwarfs 在默认 7 时省略 `-c`，改为 6 或 8 时显式输出 `-c`
+    let mk_def = PackOptions {
+      compress_level: 7,
+      use_mkdwarfs: true,
+      ..builtin_def.clone()
+    };
+    assert_eq!(
+      format_cli_command(&mk_def, CliShell::Bash),
+      "win-appimg-cli myapp dist/MyApp --use-mkdwarfs -- app.exe"
+    );
+
+    let mk_eight = PackOptions {
+      compress_level: 8,
+      use_mkdwarfs: true,
+      ..builtin_def
+    };
+    assert_eq!(
+      format_cli_command(&mk_eight, CliShell::Bash),
+      "win-appimg-cli myapp dist/MyApp -c 8 --use-mkdwarfs -- app.exe"
+    );
+  }
+
+  #[test]
+  fn pack_with_carrier_enforces_mkdwarfs_bounds_and_emits_lzma_warning() {
+    let dir = temp_workspace();
+    let launcher = build_stub_launcher_pe(dir.path());
+    let app_dir = dir.path().join("app");
+    fs::create_dir_all(&app_dir).unwrap();
+    fs::write(app_dir.join("app.exe"), b"stub").unwrap();
+
+    let carrier = PayloadCarrier::Standalone {
+      launcher,
+      depend: None,
+    };
+
+    // --use-mkdwarfs 下传入 10 必须立即以 InvalidInput 拒绝
+    let out_of_range = PackOptions {
+      source: app_dir.clone(),
+      output: dir.path().join("bad.exe"),
+      command: vec!["app.exe".to_string()],
+      compress_level: 10,
+      use_mkdwarfs: true,
+      no_depend: true,
+      ..PackOptions::default()
+    };
+    let err = pack_with_carrier(&out_of_range, &carrier, &mut |_| Ok(())).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::InvalidInput);
+    assert!(err.to_string().contains("1..=9"));
+
+    // --use-mkdwarfs 下等级 8 应在调用 mkdwarfs 前发出 LZMA 不支持兼容模式的 Warning 日志
+    let lzma_opts = PackOptions {
+      compress_level: 8,
+      ..out_of_range.clone()
+    };
+    let mut warnings_at_8 = Vec::new();
+    let _ = pack_with_carrier(&lzma_opts, &carrier, &mut |ev| {
+      if let PackEvent::Log {
+        kind: PackLogKind::Warning,
+        message,
+      } = ev
+      {
+        warnings_at_8.push(message);
+        // 捕获到警告后主动中断，避免测试结果受宿主是否安装 mkdwarfs 影响
+        return Err(cancelled_error());
+      }
+      Ok(())
+    });
+    assert_eq!(warnings_at_8.len(), 1);
+    assert!(warnings_at_8[0].contains("LZMA"));
+
+    // --use-mkdwarfs 下默认等级 7 不应触发 LZMA 警告
+    let default_mk_opts = PackOptions {
+      compress_level: 7,
+      ..out_of_range
+    };
+    let mut warnings_at_7 = Vec::new();
+    let _ = pack_with_carrier(&default_mk_opts, &carrier, &mut |ev| {
+      if let PackEvent::Log { kind, message } = ev {
+        if kind == PackLogKind::Warning {
+          warnings_at_7.push(message);
+        } else if kind == PackLogKind::Stage {
+          return Err(cancelled_error());
+        }
+      }
+      Ok(())
+    });
+    assert!(warnings_at_7.is_empty());
   }
 }

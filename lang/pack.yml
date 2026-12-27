@@ -18,8 +18,11 @@ EmptyOutputPath:
   - Please enter the output file path
   - 请输入输出文件路径
 InvalidCompressLevel:
-  - "Compression level {} is out of range (1..=22)"
-  - "压缩等级 {} 超出有效范围 (1..=22)"
+  - "Compression level {} is out of range ({}..={})"
+  - "压缩等级 {} 超出有效范围 ({}..={})"
+MkdwarfsLzmaWarning:
+  - "Warning: mkdwarfs compression level {} (8+) uses LZMA, which disables compatibility mode"
+  - "警告: mkdwarfs 压缩等级 {}（8+）使用 LZMA 压缩，将导致无法使用兼容模式"
 PackCancelled:
   - Packaging cancelled by user
   - 用户已取消打包

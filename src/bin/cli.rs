@@ -3,10 +3,7 @@ use std::{io::Result, path::PathBuf};
 use clap::Parser;
 use win_appimg::{
   include_lang,
-  pack::{
-    DEFAULT_COMPRESS_LEVEL, MAX_COMPRESS_LEVEL, MIN_COMPRESS_LEVEL, PackEvent, PackOptions, pack,
-    parse_info_pair,
-  },
+  pack::{PackEvent, PackOptions, pack, parse_info_pair, resolve_compress_level},
   payload::WritableType,
 };
 
@@ -32,21 +29,20 @@ struct Args {
   #[arg(help = m!(Output))]
   output: PathBuf,
   /// 启动命令，参数中的 `{}` 会在运行时替换为应用根目录
-  #[arg(last = true, help = m!(Command,))]
+  #[arg(last = true, help = m!(Command))]
   command: Vec<String>,
   /// 工作目录
   #[arg(short, long, value_name = "DIR", help = m!(Workdir))]
   workdir: Option<PathBuf>,
-  /// 压缩等级
+  /// 压缩等级（内置 ZSTD 为 1-22 默认 22；`--use-mkdwarfs` 为 1-9 默认 7）
   #[arg(
     short,
     long,
-    value_name = "1-22",
-    default_value_t = DEFAULT_COMPRESS_LEVEL,
-    value_parser = clap::value_parser!(i32).range((MIN_COMPRESS_LEVEL as i64)..=(MAX_COMPRESS_LEVEL as i64)),
+    value_name = "LEVEL",
+    allow_hyphen_values = true,
     help = m!(CompressLevel)
   )]
-  compress_level: i32,
+  compress_level: Option<i32>,
   /// 启动外部程序
   #[arg(short, long, help = m!(External))]
   external: bool,
@@ -109,6 +105,7 @@ struct Args {
 fn main() -> Result<()> {
   init_lang();
   let args = Args::parse();
+  let compress_level = resolve_compress_level(args.compress_level, args.use_mkdwarfs)?;
 
   let set_info = match args.set_info {
     Some(entries) => entries
@@ -123,7 +120,7 @@ fn main() -> Result<()> {
     output: args.output,
     command: args.command,
     workdir: args.workdir,
-    compress_level: args.compress_level,
+    compress_level,
     external: args.external,
     no_depend: args.no_depend,
     show_console: args.show_console,
@@ -159,7 +156,10 @@ fn main() -> Result<()> {
 mod tests {
   use super::*;
   use editpe::types::VersionU32;
-  use win_appimg::pack::{ensure_exe_extension, set_version};
+  use std::io::ErrorKind;
+  use win_appimg::pack::{
+    DEFAULT_COMPRESS_LEVEL, MKDWARFS_DEFAULT_COMPRESS_LEVEL, ensure_exe_extension, set_version,
+  };
 
   /// 解析版本号字符串，返回 `(major, minor)`
   fn version_of(string: &str) -> (u32, u32) {
@@ -276,5 +276,76 @@ mod tests {
       let once = ensure_exe_extension(PathBuf::from(name));
       assert_eq!(ensure_exe_extension(once.clone()), once);
     }
+  }
+
+  #[test]
+  fn cli_compress_level_resolves_mode_specific_defaults_and_ranges() {
+    // 未开启 --use-mkdwarfs 时默认等级为 22，有效范围 1..=22
+    let builtin_default =
+      Args::try_parse_from(["win-appimg-cli", "src", "out", "--", "app.exe"]).unwrap();
+    assert_eq!(
+      resolve_compress_level(builtin_default.compress_level, builtin_default.use_mkdwarfs).unwrap(),
+      DEFAULT_COMPRESS_LEVEL
+    );
+
+    // 开启 --use-mkdwarfs 且未传 -c 时默认等级应自动切换为 7
+    let mk_default = Args::try_parse_from([
+      "win-appimg-cli",
+      "src",
+      "out",
+      "--use-mkdwarfs",
+      "--",
+      "app.exe",
+    ])
+    .unwrap();
+    assert_eq!(
+      resolve_compress_level(mk_default.compress_level, mk_default.use_mkdwarfs).unwrap(),
+      MKDWARFS_DEFAULT_COMPRESS_LEVEL
+    );
+
+    // --use-mkdwarfs 下 1..=9 合法，10 及以上或 <= 0 必须被拒绝
+    let mk_nine = Args::try_parse_from([
+      "win-appimg-cli",
+      "src",
+      "out",
+      "--use-mkdwarfs",
+      "-c",
+      "9",
+      "--",
+      "app.exe",
+    ])
+    .unwrap();
+    assert_eq!(
+      resolve_compress_level(mk_nine.compress_level, mk_nine.use_mkdwarfs).unwrap(),
+      9
+    );
+
+    let mk_ten = Args::try_parse_from([
+      "win-appimg-cli",
+      "src",
+      "out",
+      "--use-mkdwarfs",
+      "-c",
+      "10",
+      "--",
+      "app.exe",
+    ])
+    .unwrap();
+    assert_eq!(
+      resolve_compress_level(mk_ten.compress_level, mk_ten.use_mkdwarfs)
+        .unwrap_err()
+        .kind(),
+      ErrorKind::InvalidInput
+    );
+
+    // 负数或超出 22 的等级同样返回 InvalidInput
+    let neg =
+      Args::try_parse_from(["win-appimg-cli", "src", "out", "-c", "-1", "--", "app.exe"]).unwrap();
+    assert_eq!(
+      resolve_compress_level(neg.compress_level, neg.use_mkdwarfs)
+        .unwrap_err()
+        .kind(),
+      ErrorKind::InvalidInput
+    );
   }
 }
