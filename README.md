@@ -48,18 +48,26 @@ WinAppImg：	exe ──挂载为存储卷──> %TEMP%\重解析点 ──运�
 | 文件 | 作用 |
 | :--- | :--- |
 | `win-appimg-cli` | **CLI 打包工具**：开发者用它把应用目录构建成应用镜像 |
-| `win-appimg-gui` | **GUI 打包工具**：（开发中）用户自己打包归档应用程序 |
+| `win-appimg-gui` | **GUI 打包工具**：基于 GPUI 的跨平台硬件加速桌面工作台，与 CLI 功能完全对齐并内置产物检查器 |
 | `win-appimg-depend` | **依赖管理器**：可选的 GUI 工具，用于安装/卸载运行时依赖 |
 
 ---
 
 ## 主要功能特性
 
+### GUI 打包工具
+
+直接启动 `win-appimg-gui`（开发期可通过 `cargo run --features gui --bin gui` 运行），图形界面基于 `gpui` 构建，支持 Windows（Direct3D 11）、macOS（Metal）与 Linux（Vulkan / Wayland / X11）：
+
+- **100% 对齐 CLI 参数**：涵盖源目录 / `.dwarfs` 镜像选择、拖放识别、候选启动程序自动扫描、结构化固定启动参数与 `{}` 展开实时预览、内置 ZSTD（1–22，默认 22）/ `mkdwarfs`（1–9，默认 7，8+ LZMA 兼容模式风险提示）自适应压缩等级、4 种可写层模式、PE 子系统与 UAC 清单 / 版本信息 / 图标定制。
+- **实时 CLI 命令联动**：所有表单改动即时生成 Bash / PowerShell / CMD 等效 `win-appimg-cli` 命令并支持一键复制。
+- **异步进度与产物检查器**：后台无阻塞打包、支持中途取消与虚拟滚动实时日志；内置「产物检查」页签，可校验已打包 `.exe` 或 `.dwarfs` 的各段 XXH3 摘要并一键回填启动配置。
+
 ### CLI 打包工具
 
 - **目录直出镜像**：直接传入应用目录，内置打包器递归构建 DwarFS 镜像，也可用 `--use-mkdwarfs` 调用外部 `mkdwarfs`
 - **复用已有镜像**：如有自定义打包要求，传入 `.dwarfs` 文件时直接复用，跳过打包步骤（注意若传入文件使用非 ZSTD 压缩，将无法使用兼容模式）
-- **高压缩比**：ZSTD 压缩，等级 1–22 可调（`--compress-level`）
+- **高压缩比**：内置打包器采用 ZSTD 压缩（等级 1–22，默认 22）；`--use-mkdwarfs` 模式下等级为 1–9（默认 7，不推荐 8+，因 LZMA 压缩会导致无法使用兼容模式）
 - **PE 资源定制**：
   - 从启动程序复制版本信息（`--copy-info`）与图标（`--copy-icon`）
   - 手动设置版本信息字段（`--set-info KEY=VALUE`）与图标（`--set-icon`）
@@ -101,6 +109,7 @@ WinAppImg：	exe ──挂载为存储卷──> %TEMP%\重解析点 ──运�
 | [`dwarfs-enc`](https://crates.io/crates/dwarfs-enc) | DwarFS 镜像打包（CDC 分块 + 去重 + ZSTD） |
 | [`editpe`](https://crates.io/crates/editpe) | PE 文件解析与改写（资源、子系统、节表） |
 | [`zerompk`](https://crates.io/crates/zerompk) | MessagePack 序列化（内嵌配置） |
+| [`gpui`](https://crates.io/crates/gpui) | 跨平台 GPU 硬件加速桌面界面框架（`gui` 特性） |
 | [`windows-sys`](https://crates.io/crates/windows-sys) | Win32 API 绑定（Job Objects、IOCP、Shell、Registry） |
 
 ### 运行时依赖
@@ -157,8 +166,8 @@ cd win-appimg
 
 # 2. Windows 构建全部组件
 cargo build -r --all-features
-# 非 Windows 无法构建全部组件
-cargo build -r
+# 非 Windows 构建 CLI + GUI（Linux 需先安装 Wayland/X11/Fontconfig 开发头文件）
+cargo build -r --features gui
 
 # 3. Windows 运行构建后处理
 target/release/post_build.exe
@@ -199,7 +208,7 @@ win-appimg-cli myapp dist/MyApp -w data -- app.exe
 # 复用已有的 DwarFS 镜像，跳过打包
 win-appimg-cli app.dwarfs dist/MyApp -- app.exe
 
-# 降低压缩等级以加快打包（默认 22，追求速度可用 3~7）
+# 降低压缩等级以加快打包（内置 ZSTD 默认 22，追求速度可用 3~7；--use-mkdwarfs 默认即为 7）
 win-appimg-cli myapp dist/MyApp -c 7 -- app.exe
 
 # 定制 PE 资源
@@ -264,6 +273,7 @@ MyApp.exe --verbose
 | Feature | 默认 | 说明 |
 | :--- | :--- | :--- |
 | `cli` | ✅ | 构建打包命令行工具 `cli` |
+| `gui` | ❌ | 构建跨平台 GPUI 桌面打包工具 `gui`，`post_build` 会为其内嵌依赖包与启动器 |
 | `depend` | ❌ | 构建依赖管理器 `depend`，并让 `post_build` 为其追加依赖包 |
 | `launcher` | ❌ | 构建应用镜像入口 `launcher`，`post_build` 会把它内嵌进 `cli` |
 
@@ -282,7 +292,7 @@ MyApp.exe --verbose
 | 选项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `-w, --workdir <DIR>` | — | 应用工作目录，相对路径相对镜像挂载点解析 |
-| `-c, --compress-level <1-22>` | `22` | ZSTD 压缩等级。数值越大体积越小、打包越慢 |
+| `-c, --compress-level <LEVEL>` | `22` / `7` | 压缩等级。内置 ZSTD 为 `1–22`（默认 `22`）；启用 `--use-mkdwarfs` 时为 `1–9`（默认 `7`，不推荐 `8+`，因切换为 LZMA 会导致无法使用兼容模式） |
 | `-e, --external` | 关 | 启动外部程序，不使用镜像内的程序 |
 | `--no-depend` | 关 | 不内嵌 WinFsp 依赖包，运行时按需引导下载 |
 | `--show-console` | 关 | 显示控制台窗口（把 PE 子系统设为 CUI） |
@@ -292,7 +302,7 @@ MyApp.exe --verbose
 | `--set-info <KEY=VALUE>` | — | 设置版本信息字段，可重复传入 |
 | `--set-icon <FILE>` | — | 设置图标文件 |
 | `--set-manifest <FILE>` | — | 替换 UAC 清单文件 |
-| `--use-mkdwarfs` | 关 | 调用外部 `mkdwarfs` 构建镜像，而非内置打包器 |
+| `--use-mkdwarfs` | 关 | 调用外部 `mkdwarfs` 构建镜像，而非内置打包器（压缩等级 `1–9`，默认 `7`） |
 | `--started-time <SECOND>` | `0` | 启动后在该秒数内退出则视为启动失败，`0` 表示不检查 |
 | `--write` | 关 | 可写层保存到 exe 同目录的 `.data` 文件夹 |
 | `--write-temp` | 关 | 可写层保存到临时目录，退出即弃 |

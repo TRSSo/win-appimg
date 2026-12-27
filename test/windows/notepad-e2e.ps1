@@ -32,13 +32,26 @@ try {
         $artifacts | ForEach-Object filenames | Where-Object { $_ -match '\.(rlib|rmeta|dll)$' } |
             ForEach-Object { 'dependency=' + (Split-Path -Parent $_) }
         $messages | Where-Object reason -eq 'build-script-executed' | ForEach-Object { $_.linked_paths }
-    ) | Sort-Object -Unique
+    ) | Where-Object { ![string]::IsNullOrWhiteSpace($_) } | Sort-Object -Unique
     # Match the release library's fat LTO and panic strategy so rustc reads its LLVM bitcode.
-    $rustArgs = @('--edition=2024', '-C', 'panic=abort', '-C', 'lto=fat', '-C', 'opt-level=2',
-        '--extern', "win_appimg=$($library[0])")
-    foreach ($dir in $search) { $rustArgs += @('-L', $dir) }
+    # Pass arguments via an @response file so large --all-features dependency graphs never hit
+    # Windows CreateProcessW's 32,767-character command-line limit.
     $extractor = Join-Path $work 'extract_depend.exe'
-    & rustc @rustArgs -o $extractor (Join-Path $PSScriptRoot 'extract_depend.rs')
+    $rustArgs = [Collections.Generic.List[string]]::new()
+    foreach ($arg in @('--edition=2024', '-C', 'panic=abort', '-C', 'lto=fat', '-C', 'opt-level=2',
+        '--extern', "win_appimg=$($library[0])")) {
+        $rustArgs.Add($arg)
+    }
+    foreach ($dir in $search) {
+        $rustArgs.Add('-L')
+        $rustArgs.Add($dir)
+    }
+    $rustArgs.Add('-o')
+    $rustArgs.Add($extractor)
+    $rustArgs.Add((Join-Path $PSScriptRoot 'extract_depend.rs'))
+    $responseFile = Join-Path $work 'extract_depend.rsp'
+    [IO.File]::WriteAllLines($responseFile, $rustArgs, [Text.UTF8Encoding]::new($false))
+    & rustc "@$responseFile"
     if ($LASTEXITCODE -ne 0) { throw "Could not compile the dependency extractor: $LASTEXITCODE" }
     & $extractor $DependImage $install
     if ($LASTEXITCODE -ne 0) { throw "Could not extract the packaged dependency image: $LASTEXITCODE" }

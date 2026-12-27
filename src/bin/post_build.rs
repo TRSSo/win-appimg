@@ -185,7 +185,7 @@ fn get_depend(path: &Path) -> Result<PathBuf> {
 /// 把依赖与启动程序追加到 `source_path`，并把信息偏移写回其 `.payload` 段
 ///
 /// 处理完成后会删除原始的 `source_path`，输出文件名为 `win-appimg-<原名>`。
-#[cfg(feature = "cli")]
+#[cfg(any(feature = "cli", feature = "gui"))]
 fn handle(
   source_path: &Path,
   launcher_file: &mut File,
@@ -281,7 +281,7 @@ fn handle(
   Ok(())
 }
 
-/// 构建 `cli` 与 `depend`：把依赖包、启动程序追加到 `cli.exe` 之后
+/// 构建 `cli`、`gui` 与 `depend`：把依赖包、启动程序追加到目标二进制之后
 ///
 /// 依赖包缺失时会先下载、解压并打包，产物名为 `win-appimg-<原名>`。
 fn main() -> Result<()> {
@@ -290,28 +290,35 @@ fn main() -> Result<()> {
   let output_path = current_exe.parent().unwrap_or(Path::new("."));
 
   #[cfg(windows)]
-  let (launcher_path, cli_path) = (
-    output_path.join("launcher.exe"),
-    output_path.join("cli.exe"),
-  );
+  let launcher_path = output_path.join("launcher.exe");
   #[cfg(not(windows))]
-  let (launcher_path, cli_path) = (
-    env::args()
-      .nth(1)
-      .map_or(output_path.join("launcher.exe"), PathBuf::from),
-    output_path.join("cli"),
-  );
+  let launcher_path = env::args()
+    .nth(1)
+    .map_or(output_path.join("launcher.exe"), PathBuf::from);
 
-  for i in [&launcher_path, &cli_path] {
-    if !i.exists() {
-      return Err(Error::new(
-        ErrorKind::NotFound,
-        m!(NotFoundFile, i.display()),
-      ));
-    }
+  if !launcher_path.exists() {
+    return Err(Error::new(
+      ErrorKind::NotFound,
+      m!(NotFoundFile, launcher_path.display()),
+    ));
   }
 
-  #[cfg(any(feature = "cli", feature = "depend"))]
+  #[cfg(feature = "cli")]
+  let cli_path = {
+    #[cfg(windows)]
+    let p = output_path.join("cli.exe");
+    #[cfg(not(windows))]
+    let p = output_path.join("cli");
+    if !p.exists() {
+      return Err(Error::new(
+        ErrorKind::NotFound,
+        m!(NotFoundFile, p.display()),
+      ));
+    }
+    p
+  };
+
+  #[cfg(any(feature = "cli", feature = "gui", feature = "depend"))]
   let (mut depend_file, depend_length, depend_hash) = {
     let depend_path = get_depend(output_path.parent().unwrap_or(Path::new(".")))?;
     let mut depend_file = File::open(depend_path)?;
@@ -320,21 +327,43 @@ fn main() -> Result<()> {
     (depend_file, depend_length, depend_hash)
   };
 
-  #[cfg(feature = "cli")]
-  {
-    let mut launcher_file = File::open(&launcher_path)?;
-    let launcher_length = launcher_file.metadata()?.len();
-    let launcher_hash = hash_file(&mut launcher_file)?;
+  #[cfg(any(feature = "cli", feature = "gui"))]
+  let (mut launcher_file, launcher_length, launcher_hash) = {
+    let mut f = File::open(&launcher_path)?;
+    let len = f.metadata()?.len();
+    let hash = hash_file(&mut f)?;
+    (f, len, hash)
+  };
 
-    handle(
-      &cli_path,
-      &mut launcher_file,
-      launcher_length,
-      launcher_hash,
-      &mut depend_file,
-      depend_length,
-      depend_hash,
-    )?;
+  #[cfg(feature = "cli")]
+  handle(
+    &cli_path,
+    &mut launcher_file,
+    launcher_length,
+    launcher_hash,
+    &mut depend_file,
+    depend_length,
+    depend_hash,
+  )?;
+
+  #[cfg(feature = "gui")]
+  {
+    #[cfg(windows)]
+    let gui_path = output_path.join("gui.exe");
+    #[cfg(not(windows))]
+    let gui_path = output_path.join("gui");
+    // 部分基准脚本只按需编译 `--bin cli --bin depend`，仅在 gui 产物存在时追加载体
+    if gui_path.exists() {
+      handle(
+        &gui_path,
+        &mut launcher_file,
+        launcher_length,
+        launcher_hash,
+        &mut depend_file,
+        depend_length,
+        depend_hash,
+      )?;
+    }
   }
 
   #[cfg(feature = "depend")]

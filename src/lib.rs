@@ -1,5 +1,6 @@
 pub mod dwarfs;
 pub mod dwarfs_enc;
+pub mod pack;
 pub mod payload;
 pub mod runtime_versions;
 #[cfg(windows)]
@@ -8,6 +9,7 @@ pub mod win;
 use std::{
   io::{Error, ErrorKind, Result},
   path::{Path, PathBuf},
+  sync::atomic::{AtomicUsize, Ordering},
 };
 
 use path_clean::PathClean;
@@ -25,20 +27,46 @@ pub enum Lang {
   ZhCn = 1,
 }
 
-/// 当前使用的语言，由 [`init_lang`] 在启动时设置，之后只读
+impl Lang {
+  /// 将内部原子存储的下标还原为 [`Lang`]
+  ///
+  /// 非法下标回退为 [`Lang::En`]，保证查表永不越界。
+  #[inline]
+  pub const fn from_index(index: usize) -> Self {
+    match index {
+      1 => Self::ZhCn,
+      _ => Self::En,
+    }
+  }
+}
+
+/// 当前使用的语言下标，由 [`init_lang`] 在启动时设置，也可通过 [`set_lang`] 在运行时原子切换
+static LANG: AtomicUsize = AtomicUsize::new(Lang::En as usize);
+
+/// 获取当前生效的界面语言
+#[inline]
+pub fn current_lang() -> Lang {
+  Lang::from_index(LANG.load(Ordering::Relaxed))
+}
+
+/// 在运行时原子切换界面语言
 ///
-/// 这是全局可变静态量，只能在启动阶段写入；
-/// 若将来需要在运行时切换语言，应改为原子类型或 [`std::sync::OnceLock`]。
-pub static mut LANG: Lang = Lang::En;
+/// 多线程并发读取 [`m!`] 时可安全调用，无需加锁。
+#[inline]
+pub fn set_lang(lang: Lang) {
+  LANG.store(lang as usize, Ordering::Relaxed);
+}
 
 /// 初始化语言环境
 ///
-/// 只能在程序启动时调用一次
+/// 根据调试环境变量 `DEBUG_LANG` 或系统区域设置自动选择中英文。
 pub fn init_lang() {
   #[cfg(debug_assertions)]
   if let Ok(lang) = std::env::var("DEBUG_LANG") {
     if lang.starts_with("zh") {
-      unsafe { LANG = Lang::ZhCn };
+      set_lang(Lang::ZhCn);
+    } else {
+      set_lang(Lang::En);
     }
     return;
   }
@@ -46,7 +74,7 @@ pub fn init_lang() {
   if let Some(lang) = sys_locale::get_locale()
     && lang.starts_with("zh")
   {
-    unsafe { LANG = Lang::ZhCn }
+    set_lang(Lang::ZhCn);
   }
 }
 
@@ -61,13 +89,13 @@ pub fn init_lang() {
 #[macro_export]
 macro_rules! m {
   ($msg:ident) => {
-    I18N_MSG[I18nMsg::$msg as usize][unsafe { $crate::LANG as usize }]
+    I18N_MSG[I18nMsg::$msg as usize][$crate::current_lang() as usize]
   };
   ($msg:ident,) => {
-    __i18n_fmt!($msg, unsafe { $crate::LANG })
+    __i18n_fmt!($msg, $crate::current_lang())
   };
   ($msg:ident, $($arg:expr),+ $(,)?) => {
-    __i18n_fmt!($msg, unsafe { $crate::LANG }, $($arg),+)
+    __i18n_fmt!($msg, $crate::current_lang(), $($arg),+)
   };
 }
 
@@ -425,8 +453,18 @@ mod tests {
     assert!(!msg[Lang::En as usize].is_empty());
     assert!(!msg[Lang::ZhCn as usize].is_empty());
     assert_ne!(msg[Lang::En as usize], msg[Lang::ZhCn as usize]);
-    // 未调用 init_lang 时 LANG 为 Lang::En，m! 应取英文
-    assert_eq!(m!(PathOutOfLimit), msg[Lang::En as usize]);
+    // 避免在并行测试期间改写全局语言导致其他线程断言错误文案时发生竞态
+    let cur = current_lang();
+    set_lang(cur);
+    assert_eq!(m!(PathOutOfLimit), msg[cur as usize]);
+  }
+
+  #[test]
+  fn lang_from_index_falls_back_to_en() {
+    // 非法下标必须安全回退为英文，避免查表越界
+    assert_eq!(Lang::from_index(0), Lang::En);
+    assert_eq!(Lang::from_index(1), Lang::ZhCn);
+    assert_eq!(Lang::from_index(99), Lang::En);
   }
 
   #[test]

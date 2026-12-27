@@ -48,18 +48,26 @@ Application files always stay compressed inside the exe. The DwarFS file system 
 | File | Purpose |
 | :--- | :--- |
 | `win-appimg-cli` | **CLI packaging tool**: used by developers to build an application image from a directory |
-| `win-appimg-gui` | **GUI packaging tool**: (in development) lets users archive applications themselves |
+| `win-appimg-gui` | **GUI packaging tool**: cross-platform GPU-accelerated desktop studio built with GPUI, 100% aligned with CLI plus a built-in artifact inspector |
 | `win-appimg-depend` | **Dependency manager**: optional GUI tool for installing / uninstalling the runtime dependencies |
 
 ---
 
 ## Key Features
 
+### GUI Packaging Tool
+
+Launch `win-appimg-gui` directly (or `cargo run --features gui --bin gui` during development). Built on `gpui`, it runs natively with hardware acceleration on Windows (Direct3D 11), macOS (Metal), and Linux (Vulkan / Wayland / X11):
+
+- **100% CLI feature parity**: covers directory / `.dwarfs` source selection, OS drag-and-drop, automatic startup executable discovery, structured fixed arguments with live `{}` substitution preview, adaptive compression levels (built-in ZSTD 1–22 default 22 / `mkdwarfs` 1–9 default 7 with 8+ LZMA compatibility warning), all 4 writable layer modes, and PE subsystem / UAC manifest / version info / icon customization.
+- **Live equivalent CLI preview**: generates copy-pasteable Bash, PowerShell, and CMD `win-appimg-cli` commands in real time.
+- **Non-blocking telemetry & Artifact Inspector**: streams progress with cooperative cancellation and a virtualized log viewer, plus an Inspector tab to verify XXH3 digests of packaged `.exe` / `.dwarfs` files and load their config back into the builder.
+
 ### CLI Packaging Tool
 
 - **Directory straight to image**: pass an application directory and the built-in packer recursively builds the DwarFS image; you can also call an external `mkdwarfs` with `--use-mkdwarfs`
 - **Reuse an existing image**: if you have custom packaging requirements, pass a `.dwarfs` file and the packing step is skipped (note that if the file uses a compression algorithm other than ZSTD, compatibility mode will not work)
-- **High compression ratio**: ZSTD compression, level 1–22 adjustable (`--compress-level`)
+- **High compression ratio**: built-in ZSTD compression (level 1–22, default 22); with `--use-mkdwarfs`, level 1–9 (default 7; 8+ is not recommended because LZMA disables compatibility mode)
 - **PE resource customization**:
   - Copy version info (`--copy-info`) and the icon (`--copy-icon`) from the startup executable
   - Manually set version info fields (`--set-info KEY=VALUE`) and the icon (`--set-icon`)
@@ -101,6 +109,7 @@ Application files always stay compressed inside the exe. The DwarFS file system 
 | [`dwarfs-enc`](https://crates.io/crates/dwarfs-enc) | DwarFS image packing (CDC chunking + deduplication + ZSTD) |
 | [`editpe`](https://crates.io/crates/editpe) | PE file parsing and rewriting (resources, subsystem, section table) |
 | [`zerompk`](https://crates.io/crates/zerompk) | MessagePack serialization (embedded configuration) |
+| [`gpui`](https://crates.io/crates/gpui) | Cross-platform GPU-accelerated UI framework (`gui` feature) |
 | [`windows-sys`](https://crates.io/crates/windows-sys) | Win32 API bindings (Job Objects, IOCP, Shell, Registry) |
 
 ### Runtime Dependencies
@@ -157,8 +166,8 @@ cd win-appimg
 
 # 2. Build all components on Windows
 cargo build -r --all-features
-# Non-Windows cannot build all components
-cargo build -r
+# Build CLI + GUI on non-Windows (install Wayland/X11/Fontconfig dev headers first on Linux)
+cargo build -r --features gui
 
 # 3. Run the post-build step on Windows
 target/release/post_build.exe
@@ -199,7 +208,7 @@ win-appimg-cli myapp dist/MyApp -w data -- app.exe
 # Reuse an existing DwarFS image and skip packing
 win-appimg-cli app.dwarfs dist/MyApp -- app.exe
 
-# Lower the compression level to speed up packing (default 22; use 3~7 for speed)
+# Lower the compression level to speed up packing (built-in ZSTD defaults to 22, use 3~7 for speed; --use-mkdwarfs defaults to 7)
 win-appimg-cli myapp dist/MyApp -c 7 -- app.exe
 
 # Customize PE resources
@@ -264,6 +273,7 @@ Current status: Installed
 | Feature | Default | Notes |
 | :--- | :--- | :--- |
 | `cli` | ✅ | Builds the `cli` packaging command-line tool |
+| `gui` | ❌ | Builds the cross-platform GPUI desktop packaging tool `gui`, into which `post_build` embeds the dependencies and launcher |
 | `depend` | ❌ | Builds the `depend` dependency manager and makes `post_build` append the dependency package to it |
 | `launcher` | ❌ | Builds the `launcher` application image entry point, which `post_build` embeds into `cli` |
 
@@ -282,7 +292,7 @@ Current status: Installed
 | Option | Default | Notes |
 | :--- | :--- | :--- |
 | `-w, --workdir <DIR>` | — | Application working directory; relative paths are resolved against the image mount point |
-| `-c, --compress-level <1-22>` | `22` | ZSTD compression level. Higher values mean a smaller size and slower packing |
+| `-c, --compress-level <LEVEL>` | `22` / `7` | Compression level. Built-in ZSTD: `1–22` (default `22`); with `--use-mkdwarfs`: `1–9` (default `7`; `8+` is not recommended because LZMA disables compatibility mode) |
 | `-e, --external` | off | Launch an external program instead of the one inside the image |
 | `--no-depend` | off | Do not embed the WinFsp dependency package; prompt for download on demand at runtime |
 | `--show-console` | off | Show a console window (sets the PE subsystem to CUI) |
@@ -292,7 +302,7 @@ Current status: Installed
 | `--set-info <KEY=VALUE>` | — | Set a version info field; can be passed multiple times |
 | `--set-icon <FILE>` | — | Set the icon file |
 | `--set-manifest <FILE>` | — | Replace the UAC manifest file |
-| `--use-mkdwarfs` | off | Call an external `mkdwarfs` to build the image instead of the built-in packer |
+| `--use-mkdwarfs` | off | Call an external `mkdwarfs` to build the image instead of the built-in packer (compression level `1–9`, default `7`) |
 | `--started-time <SECOND>` | `0` | Exiting within this many seconds of start counts as a startup failure; `0` disables the check |
 | `--write` | off | Save the writable layer to a `.data` folder next to the exe |
 | `--write-temp` | off | Save the writable layer to a temporary directory, discarded on exit |

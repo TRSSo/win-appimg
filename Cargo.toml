@@ -7,6 +7,7 @@ description = "A tool for creating Windows application images"
 categories = [
   "command-line-utilities",
   "development-tools::build-utils",
+  "gui",
 ]
 license = "LGPL-3.0"
 edition = "2024"
@@ -23,6 +24,7 @@ include = [
 [features]
 default = ["mimalloc", "cli", "post_build"]
 cli = ["dep:clap"]
+gui = ["dep:gpui", "dep:gpui_platform", "dep:unicode-segmentation"]
 depend = []
 launcher = []
 post_build = ["dep:sha256"]
@@ -31,6 +33,11 @@ post_build = ["dep:sha256"]
 name = "cli"
 path = "src/bin/cli.rs"
 required-features = ["cli"]
+
+[[bin]]
+name = "gui"
+path = "src/bin/gui.rs"
+required-features = ["gui"]
 
 [[bin]]
 name = "depend"
@@ -61,6 +68,9 @@ file-id = "0"
 mimalloc = { version = "0", optional = true }
 sha256 = { version = "1", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
+gpui = { version = "0.3", default-features = false, features = ["font-kit", "wayland", "x11"], optional = true }
+gpui_platform = { version = "0.3", features = ["font-kit", "runtime_shaders", "wayland", "x11"], optional = true }
+unicode-segmentation = { version = "1", optional = true }
 
 [build-dependencies]
 yaml-rust2 = { version = "0", default-features = false }

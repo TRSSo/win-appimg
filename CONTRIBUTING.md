@@ -125,6 +125,7 @@ fn create_symlink(..) { .. }
 | Feature | 默认 | 构建的二进制 |
 | :--- | :--- | :--- |
 | `cli` | ✅ | 打包命令行工具 |
+| `gui` | ❌ | 跨平台 GPUI 打包桌面工具（Windows / macOS / Linux 可构建） |
 | `depend` | ❌ | 依赖管理器 GUI |
 | `launcher` | ❌ | 应用镜像入口，会被内嵌进 `cli` |
 

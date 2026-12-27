@@ -14,7 +14,7 @@ use zerompk::{FromMessagePack, ToMessagePack, from_msgpack};
 include_lang!();
 
 /// 一段内嵌数据的位置与校验信息
-#[derive(Debug, ToMessagePack, FromMessagePack)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ToMessagePack, FromMessagePack)]
 pub struct PayloadData {
   /// 数据在文件中的起始偏移
   pub offset: u64,
@@ -25,7 +25,7 @@ pub struct PayloadData {
 }
 
 /// 构建期写入的信息，描述 `cli` 自身携带的依赖包与启动程序
-#[derive(Debug, ToMessagePack, FromMessagePack)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ToMessagePack, FromMessagePack)]
 pub struct Payload {
   /// 依赖包（WinFsp + DwarFS + OverlayFS）
   pub depend: PayloadData,
@@ -34,9 +34,10 @@ pub struct Payload {
 }
 
 /// 可写层的存储方式
-#[derive(Debug, ToMessagePack, FromMessagePack, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, ToMessagePack, FromMessagePack, PartialEq, Eq)]
 pub enum WritableType {
   /// 只读，不使用可写层
+  #[default]
   None,
   /// 保存在程序同目录的 `.data` 文件夹
   Save,
@@ -47,7 +48,7 @@ pub enum WritableType {
 }
 
 /// 运行期读取的信息，描述一个已打包应用镜像的启动方式
-#[derive(Debug, ToMessagePack, FromMessagePack)]
+#[derive(Clone, Debug, PartialEq, Eq, ToMessagePack, FromMessagePack)]
 pub struct LauncherPayload {
   /// 依赖包
   pub depend: PayloadData,
