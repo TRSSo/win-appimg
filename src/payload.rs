@@ -48,7 +48,7 @@ pub enum WritableType {
 }
 
 /// 运行期读取的信息，描述一个已打包应用镜像的启动方式
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, ToMessagePack, FromMessagePack)]
 pub struct LauncherPayload {
   /// 依赖包
   pub depend: PayloadData,
@@ -77,70 +77,6 @@ pub struct LauncherPayload {
 
   /// 为 `true` 时在启动前检查是否已有另一个实例在运行，若存在则阻止重复启动
   pub exe_single_instance: bool,
-}
-
-impl ToMessagePack for LauncherPayload {
-  fn write<W: zerompk::Write>(&self, writer: &mut W) -> core::result::Result<(), zerompk::Error> {
-    // 未启用单实例时保持 9 元数组格式以向后兼容旧版载体；启用时写出第 10 个布尔元素
-    let len = if self.exe_single_instance { 10 } else { 9 };
-    writer.write_array_len(len)?;
-    self.depend.write(writer)?;
-    self.image.write(writer)?;
-    self.exe_path.write(writer)?;
-    self.exe_args.write(writer)?;
-    self.exe_workdir.write(writer)?;
-    self.exe_external.write(writer)?;
-    self.exe_started_time.write(writer)?;
-    self.exe_console.write(writer)?;
-    self.exe_writable.write(writer)?;
-    if self.exe_single_instance {
-      self.exe_single_instance.write(writer)?;
-    }
-    Ok(())
-  }
-}
-
-impl<'de> FromMessagePack<'de> for LauncherPayload {
-  fn read<R: zerompk::Read<'de>>(reader: &mut R) -> core::result::Result<Self, zerompk::Error> {
-    reader.increment_depth()?;
-    let res = (|| {
-      let len = reader.read_array_len()?;
-      if len != 9 && len != 10 {
-        return Err(zerompk::Error::ArrayLengthMismatch {
-          expected: 10,
-          actual: len,
-        });
-      }
-      let depend = PayloadData::read(reader)?;
-      let image = PayloadData::read(reader)?;
-      let exe_path = String::read(reader)?;
-      let exe_args = Vec::<String>::read(reader)?;
-      let exe_workdir = Option::<String>::read(reader)?;
-      let exe_external = bool::read(reader)?;
-      let exe_started_time = u16::read(reader)?;
-      let exe_console = bool::read(reader)?;
-      let exe_writable = WritableType::read(reader)?;
-      let exe_single_instance = if len == 10 {
-        bool::read(reader)?
-      } else {
-        false
-      };
-      Ok(Self {
-        depend,
-        image,
-        exe_path,
-        exe_args,
-        exe_workdir,
-        exe_external,
-        exe_started_time,
-        exe_console,
-        exe_writable,
-        exe_single_instance,
-      })
-    })();
-    reader.decrement_depth();
-    res
-  }
 }
 
 /// 将 Windows 路径规范化为大小写不敏感、无扩展路径前缀（`\\?\` / `\\?\UNC\`）的统一键串
@@ -867,7 +803,10 @@ mod tests {
       exe_single_instance: true,
     };
     let bytes = to_msgpack_vec(&payload).unwrap();
-    assert_eq!(bytes[0], 0x9a, "启用单实例时应序列化为 10 元 fixarray");
+    assert_eq!(
+      bytes[0], 0x9a,
+      "LauncherPayload 应固定序列化为 10 元 fixarray"
+    );
     let decoded: LauncherPayload = from_msgpack(&bytes).unwrap();
     assert_eq!(decoded.exe_path, "app.exe");
     assert_eq!(
@@ -906,8 +845,8 @@ mod tests {
     };
     let bytes = to_msgpack_vec(&payload).unwrap();
     assert_eq!(
-      bytes[0], 0x99,
-      "未启用单实例时应保持 9 元 fixarray 向后兼容旧载体"
+      bytes[0], 0x9a,
+      "LauncherPayload 应固定序列化为 10 元 fixarray"
     );
     let decoded: LauncherPayload = from_msgpack(&bytes).unwrap();
     assert!(decoded.exe_workdir.is_none());
