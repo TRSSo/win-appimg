@@ -116,6 +116,8 @@ pub struct PackOptions {
   pub show_console: bool,
   /// 是否在清单中请求管理员权限（`--req-admin`）
   pub req_admin: bool,
+  /// 是否启用单实例运行检测，阻止重复启动（`--single-instance`）
+  pub single_instance: bool,
   /// 是否从启动程序复制版本信息资源（`--copy-info`）
   pub copy_info: bool,
   /// 是否从启动程序复制图标资源（`--copy-icon`）
@@ -146,6 +148,7 @@ impl Default for PackOptions {
       no_depend: false,
       show_console: false,
       req_admin: false,
+      single_instance: false,
       copy_info: false,
       copy_icon: false,
       set_info: Vec::new(),
@@ -943,6 +946,7 @@ where
     exe_external: options.external,
     exe_started_time: options.started_time,
     exe_writable: options.writable,
+    exe_single_instance: options.single_instance,
   };
 
   let mut depend_length = 0u64;
@@ -1381,6 +1385,9 @@ pub fn format_cli_command(options: &PackOptions, shell: CliShell) -> String {
   if options.req_admin {
     tokens.push("--req-admin".to_string());
   }
+  if options.single_instance {
+    tokens.push("--single-instance".to_string());
+  }
   if options.copy_info {
     tokens.push("--copy-info".to_string());
   }
@@ -1671,6 +1678,7 @@ mod tests {
       no_depend: true,
       show_console: true,
       req_admin: true,
+      single_instance: true,
       copy_info: false,
       copy_icon: false,
       set_info: vec![("ProductName".to_string(), "My App".to_string())],
@@ -1684,7 +1692,7 @@ mod tests {
     let bash_cmd = format_cli_command(&opts, CliShell::Bash);
     assert_eq!(
       bash_cmd,
-      r"win-appimg-cli 'my app' dist/MyApp -w data -c 7 -e --no-depend --show-console --req-admin --set-info 'ProductName=My App' --started-time 5 --write-memory -- cmd /c '{}\start.cmd'"
+      r"win-appimg-cli 'my app' dist/MyApp -w data -c 7 -e --no-depend --show-console --req-admin --single-instance --set-info 'ProductName=My App' --started-time 5 --write-memory -- cmd /c '{}\start.cmd'"
     );
 
     let ps_cmd = format_cli_command(&opts, CliShell::PowerShell);
@@ -1734,6 +1742,7 @@ mod tests {
       no_depend: false,
       show_console: true,
       req_admin: true,
+      single_instance: true,
       copy_info: false,
       copy_icon: false,
       set_info: vec![
@@ -1783,6 +1792,7 @@ mod tests {
     assert_eq!(detail.launcher_payload.exe_workdir.as_deref(), Some("."));
     assert_eq!(detail.launcher_payload.exe_started_time, 4);
     assert_eq!(detail.launcher_payload.exe_writable, WritableType::Save);
+    assert!(detail.launcher_payload.exe_single_instance);
     assert!(
       detail
         .version_strings

@@ -158,6 +158,12 @@ OptNoDepend:
 OptNoDependDesc:
   - Reduces output .exe by ~3 MiB; prompts user to download WinFsp/DwarFS on first run if missing
   - 减小约 3 MiB 体积，目标机器缺失 WinFsp/DwarFS 时引导按需下载
+OptSingleInstance:
+  - Single-Instance Guard (--single-instance)
+  - 单实例防重复启动（--single-instance）
+OptSingleInstanceDesc:
+  - Checks if another instance is already running at startup and blocks duplicate launches
+  - 启动前检测是否已有另一个实例正在运行，若存在则提示并阻止重复启动
 
 SecImageTitle:
   - 3. DwarFS Compression & Writable Layer

@@ -48,7 +48,7 @@ pub enum WritableType {
 }
 
 /// 运行期读取的信息，描述一个已打包应用镜像的启动方式
-#[derive(Clone, Debug, PartialEq, Eq, ToMessagePack, FromMessagePack)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LauncherPayload {
   /// 依赖包
   pub depend: PayloadData,
@@ -74,6 +74,130 @@ pub struct LauncherPayload {
 
   /// 可写层的存储方式
   pub exe_writable: WritableType,
+
+  /// 为 `true` 时在启动前检查是否已有另一个实例在运行，若存在则阻止重复启动
+  pub exe_single_instance: bool,
+}
+
+impl ToMessagePack for LauncherPayload {
+  fn write<W: zerompk::Write>(&self, writer: &mut W) -> core::result::Result<(), zerompk::Error> {
+    // 未启用单实例时保持 9 元数组格式以向后兼容旧版载体；启用时写出第 10 个布尔元素
+    let len = if self.exe_single_instance { 10 } else { 9 };
+    writer.write_array_len(len)?;
+    self.depend.write(writer)?;
+    self.image.write(writer)?;
+    self.exe_path.write(writer)?;
+    self.exe_args.write(writer)?;
+    self.exe_workdir.write(writer)?;
+    self.exe_external.write(writer)?;
+    self.exe_started_time.write(writer)?;
+    self.exe_console.write(writer)?;
+    self.exe_writable.write(writer)?;
+    if self.exe_single_instance {
+      self.exe_single_instance.write(writer)?;
+    }
+    Ok(())
+  }
+}
+
+impl<'de> FromMessagePack<'de> for LauncherPayload {
+  fn read<R: zerompk::Read<'de>>(reader: &mut R) -> core::result::Result<Self, zerompk::Error> {
+    reader.increment_depth()?;
+    let res = (|| {
+      let len = reader.read_array_len()?;
+      if len != 9 && len != 10 {
+        return Err(zerompk::Error::ArrayLengthMismatch {
+          expected: 10,
+          actual: len,
+        });
+      }
+      let depend = PayloadData::read(reader)?;
+      let image = PayloadData::read(reader)?;
+      let exe_path = String::read(reader)?;
+      let exe_args = Vec::<String>::read(reader)?;
+      let exe_workdir = Option::<String>::read(reader)?;
+      let exe_external = bool::read(reader)?;
+      let exe_started_time = u16::read(reader)?;
+      let exe_console = bool::read(reader)?;
+      let exe_writable = WritableType::read(reader)?;
+      let exe_single_instance = if len == 10 {
+        bool::read(reader)?
+      } else {
+        false
+      };
+      Ok(Self {
+        depend,
+        image,
+        exe_path,
+        exe_args,
+        exe_workdir,
+        exe_external,
+        exe_started_time,
+        exe_console,
+        exe_writable,
+        exe_single_instance,
+      })
+    })();
+    reader.decrement_depth();
+    res
+  }
+}
+
+/// 将 Windows 路径规范化为大小写不敏感、无扩展路径前缀（`\\?\` / `\\?\UNC\`）的统一键串
+pub fn normalize_windows_path_key(raw: &str) -> String {
+  let slash_norm = raw.trim().replace('/', "\\");
+  let stripped = if slash_norm.len() >= 8 && slash_norm[..8].eq_ignore_ascii_case(r"\\?\UNC\") {
+    format!(r"\\{}", &slash_norm[8..])
+  } else if let Some(rest) = slash_norm.strip_prefix(r"\\?\") {
+    rest.to_string()
+  } else {
+    slash_norm
+  };
+  let trimmed = if stripped.len() > 3 {
+    stripped.trim_end_matches('\\')
+  } else {
+    &stripped
+  };
+  trimmed.chars().flat_map(|c| c.to_lowercase()).collect()
+}
+
+impl LauncherPayload {
+  /// 计算单实例检测所使用的当前会话命名互斥体列表（按字典序去重排列）
+  ///
+  /// 同时锁定两把互斥体：
+  /// 1. `Local\WinAppImg.Image.<hash>`：基于内嵌镜像摘要与启动命令计算，阻止同一打包产物在不同目录的副本同时运行；
+  /// 2. `Local\WinAppImg.Path.<hash>`：基于当前可执行文件规范化路径计算，阻止运行中被重命名替换的新旧版本同时读写同一目录（如 `.data` 可写层）。
+  pub fn single_instance_mutex_names(&self, host_exe_path: &str) -> Vec<String> {
+    let mut img_hasher = Xxh3Default::new();
+    img_hasher.update(b"win-appimg:single-instance:image:v1\0");
+    img_hasher.update(&self.image.length.to_le_bytes());
+    img_hasher.update(&self.image.hash.to_le_bytes());
+    img_hasher.update(&[u8::from(self.exe_external)]);
+    let norm_exe = normalize_windows_path_key(&self.exe_path);
+    img_hasher.update(&(norm_exe.len() as u64).to_le_bytes());
+    img_hasher.update(norm_exe.as_bytes());
+    img_hasher.update(&(self.exe_args.len() as u64).to_le_bytes());
+    for arg in &self.exe_args {
+      img_hasher.update(&(arg.len() as u64).to_le_bytes());
+      img_hasher.update(arg.as_bytes());
+    }
+    let image_mutex = format!(r"Local\WinAppImg.Image.{:016x}", img_hasher.digest());
+
+    let mut names = vec![image_mutex];
+    let norm_host = normalize_windows_path_key(host_exe_path);
+    if !norm_host.is_empty() {
+      let mut path_hasher = Xxh3Default::new();
+      path_hasher.update(b"win-appimg:single-instance:path:v1\0");
+      path_hasher.update(norm_host.as_bytes());
+      names.push(format!(
+        r"Local\WinAppImg.Path.{:016x}",
+        path_hasher.digest()
+      ));
+    }
+    names.sort();
+    names.dedup();
+    names
+  }
 }
 
 /// 与 `.payload` 段内占位符对应的 `offset` + `length` 结构
@@ -740,8 +864,10 @@ mod tests {
       exe_started_time: 2,
       exe_console: true,
       exe_writable: WritableType::Memory,
+      exe_single_instance: true,
     };
     let bytes = to_msgpack_vec(&payload).unwrap();
+    assert_eq!(bytes[0], 0x9a, "启用单实例时应序列化为 10 元 fixarray");
     let decoded: LauncherPayload = from_msgpack(&bytes).unwrap();
     assert_eq!(decoded.exe_path, "app.exe");
     assert_eq!(
@@ -753,6 +879,7 @@ mod tests {
     assert!(decoded.exe_console);
     assert_eq!(decoded.exe_started_time, 2);
     assert_eq!(decoded.exe_writable, WritableType::Memory);
+    assert!(decoded.exe_single_instance);
   }
 
   #[test]
@@ -775,12 +902,66 @@ mod tests {
       exe_started_time: 0,
       exe_console: false,
       exe_writable: WritableType::None,
+      exe_single_instance: false,
     };
     let bytes = to_msgpack_vec(&payload).unwrap();
+    assert_eq!(
+      bytes[0], 0x99,
+      "未启用单实例时应保持 9 元 fixarray 向后兼容旧载体"
+    );
     let decoded: LauncherPayload = from_msgpack(&bytes).unwrap();
     assert!(decoded.exe_workdir.is_none());
     assert!(decoded.exe_args.is_empty());
     assert_eq!(decoded.exe_writable, WritableType::None);
+    assert!(!decoded.exe_single_instance);
+  }
+
+  #[test]
+  fn single_instance_mutex_names_normalize_paths_and_distinguish_apps() {
+    let base = LauncherPayload {
+      depend: PayloadData {
+        offset: 0,
+        length: 0,
+        hash: 0,
+      },
+      image: PayloadData {
+        offset: 1024,
+        length: 4096,
+        hash: 0x1234_5678_9abc_def0,
+      },
+      exe_path: r"bin\App.exe".to_string(),
+      exe_args: vec!["--daemon".to_string()],
+      exe_workdir: None,
+      exe_external: false,
+      exe_started_time: 0,
+      exe_console: false,
+      exe_writable: WritableType::None,
+      exe_single_instance: true,
+    };
+
+    // 同一路径的不同写法（扩展路径前缀、斜杠方向、盘符大小写）必须生成完全一致的互斥体名
+    let m1 = base.single_instance_mutex_names(r"\\?\C:\Program Files\Demo\MyApp.exe");
+    let m2 = base.single_instance_mutex_names("c:/program files/demo/myapp.exe");
+    assert_eq!(m1, m2);
+    assert_eq!(m1.len(), 2);
+    assert!(m1.iter().all(|n| n.starts_with(r"Local\WinAppImg.")));
+
+    // UNC 扩展路径前缀 \\?\UNC\Server\Share\... 与 \\Server\Share\... 也必须归一
+    let unc1 = base.single_instance_mutex_names(r"\\?\UNC\Filesrv\Tools\MyApp.exe");
+    let unc2 = base.single_instance_mutex_names(r"\\filesrv\tools\myapp.exe");
+    assert_eq!(unc1, unc2);
+
+    // 同一打包产物复制到另一目录时，Image 互斥体依然相同，从而阻止副本同时启动
+    let copy_names = base.single_instance_mutex_names(r"D:\Downloads\MyApp (1).exe");
+    let img_m1 = m1.iter().find(|n| n.contains(".Image.")).unwrap();
+    let img_copy = copy_names.iter().find(|n| n.contains(".Image.")).unwrap();
+    assert_eq!(img_m1, img_copy);
+
+    // 不同应用镜像或不同外部命令参数应产生互不冲突的 Image 互斥体
+    let mut other_app = base.clone();
+    other_app.exe_args = vec!["--other".to_string()];
+    let other_names = other_app.single_instance_mutex_names(r"D:\Other\OtherApp.exe");
+    assert!(other_names.iter().all(|n| !m1.contains(n)));
   }
 
   #[test]

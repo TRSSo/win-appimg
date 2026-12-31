@@ -4,6 +4,8 @@ use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
 pub mod depend;
 /// 图形界面对话框（TaskDialog 封装）
 pub mod dialog;
+/// 单实例命名互斥体守卫
+pub mod instance;
 /// 子进程启动、Job 分组与等待
 pub mod launch;
 /// 应用镜像启动器

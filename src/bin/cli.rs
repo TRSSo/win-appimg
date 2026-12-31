@@ -56,6 +56,9 @@ struct Args {
   /// 请求管理员权限
   #[arg(long, help = m!(ReqAdmin))]
   req_admin: bool,
+  /// 单实例运行，检测到已有实例在运行时阻止重复启动
+  #[arg(long, help = m!(SingleInstance))]
+  single_instance: bool,
 
   /// 复制启动程序信息
   #[arg(long, help = m!(CopyInfo))]
@@ -125,6 +128,7 @@ fn main() -> Result<()> {
     no_depend: args.no_depend,
     show_console: args.show_console,
     req_admin: args.req_admin,
+    single_instance: args.single_instance,
     copy_info: args.copy_info,
     copy_icon: args.copy_icon,
     set_info,
@@ -347,5 +351,23 @@ mod tests {
         .kind(),
       ErrorKind::InvalidInput
     );
+  }
+
+  #[test]
+  fn cli_parses_single_instance_flag() {
+    let default_args =
+      Args::try_parse_from(["win-appimg-cli", "src", "out", "--", "app.exe"]).unwrap();
+    assert!(!default_args.single_instance);
+
+    let enabled_args = Args::try_parse_from([
+      "win-appimg-cli",
+      "src",
+      "out",
+      "--single-instance",
+      "--",
+      "app.exe",
+    ])
+    .unwrap();
+    assert!(enabled_args.single_instance);
   }
 }

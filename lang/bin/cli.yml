@@ -38,6 +38,9 @@ ShowConsole:
 ReqAdmin:
   - Request administrator privileges
   - 请求管理员权限
+SingleInstance:
+  - Check if another instance is running and prevent duplicate startup
+  - 检查是否有另一个实例在运行，若有则阻止重复启动
 CopyInfo:
   - Copy info from the command to execute
   - 复制启动程序信息

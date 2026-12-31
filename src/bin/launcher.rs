@@ -5,9 +5,9 @@ use tempfile::tempdir;
 use win_appimg::{
   include_lang, ok,
   payload::{LauncherPayload, get_payload},
-  win::{dialog, launcher::Launcher},
+  win::{dialog, instance::SingleInstanceGuard, launcher::Launcher},
 };
-use windows_sys::Win32::System::Threading::ExitProcess;
+use windows_sys::Win32::{Foundation::ERROR_ALREADY_EXISTS, System::Threading::ExitProcess};
 
 include_lang!();
 
@@ -20,6 +20,32 @@ fn launch() -> Result<u32> {
   let path = env::current_exe()?;
   let mut file = File::open(&path)?;
   let payload = get_payload::<LauncherPayload>(&mut file)?;
+  // 单实例锁必须在 tempdir 之前声明，确保在应用退出且临时挂载目录彻底清理完毕后才释放互斥体
+  let _instance_guard = if payload.exe_single_instance {
+    match SingleInstanceGuard::try_acquire(&path, &file, &payload)? {
+      Some(guard) => Some(guard),
+      None => {
+        let app_name = path
+          .file_name()
+          .and_then(|s| s.to_str())
+          .filter(|s| !s.is_empty())
+          .unwrap_or(&payload.exe_path);
+        let detail = m!(AlreadyRunningDetail, app_name);
+        if payload.exe_console {
+          eprintln!("{detail}");
+        }
+        ok!(
+          dialog::Icon::Warning,
+          m!(AlreadyRunningTitle),
+          m!(AlreadyRunningPrompt),
+          &detail
+        );
+        return Ok(ERROR_ALREADY_EXISTS);
+      }
+    }
+  } else {
+    None
+  };
   let tempdir = tempdir()?;
   let mut launcher = Launcher::from(&path, &mut file, &payload, &tempdir);
   Ok(launcher.start())

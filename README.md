@@ -86,6 +86,7 @@ WinAppImg：	exe ──挂载为存储卷──> %TEMP%\重解析点 ──运�
 - **一键安装依赖**：首次运行自动申请管理员权限一键安装
 - **兼容模式**：无法安装启动运行时依赖、无法运行程序时，可退化为解压到临时目录后启动
 - **启动修复**：启动失败时弹出修复向导，支持重装依赖、切换兼容模式
+- **单实例防重**：可选启用 `--single-instance`，启动前检查是否已有另一个实例在运行并阻止重复启动
 - **进程组管理**：应用与依赖进程统一纳入 Windows Job Object，主进程退出时子进程被可靠回收
 - **启动成功判定**：可配置“启动后 N 秒内退出视为启动失败”
 - **中文图形界面**：TaskDialog 对话框，无控制台窗口闪烁
@@ -225,6 +226,9 @@ win-appimg-cli myapp dist/MyApp --copy-info --copy-icon -- app.exe
 # 需要请求管理员权限的程序
 win-appimg-cli myapp dist/MyApp --req-admin -- app.exe
 
+# 启用单实例检测，若已有实例在运行则阻止重复启动
+win-appimg-cli myapp dist/MyApp --single-instance -- app.exe
+
 # 打包命令行程序
 win-appimg-cli myapp dist/MyApp --show-console -- app.exe
 
@@ -297,6 +301,7 @@ MyApp.exe --verbose
 | `--no-depend` | 关 | 不内嵌 WinFsp 依赖包，运行时按需引导下载 |
 | `--show-console` | 关 | 显示控制台窗口（把 PE 子系统设为 CUI） |
 | `--req-admin` | 关 | 把清单中的 `asInvoker` 替换为 `requireAdministrator` |
+| `--single-instance` | 关 | 启动前检查是否有另一个实例正在运行，若有则提示并阻止重复启动 |
 | `--copy-info` | 关 | 从启动程序复制版本信息资源 |
 | `--copy-icon` | 关 | 从启动程序复制图标资源 |
 | `--set-info <KEY=VALUE>` | — | 设置版本信息字段，可重复传入 |
@@ -386,6 +391,7 @@ cmd /c start "C:\Users\me\AppData\Local\Temp\Ab3xY9\start.cmd"
 用户启动 MyApp.exe
     │
     ├─ 读 .payload 段 → 反序列化 LauncherPayload
+    │      └─ 若启用 single_instance，获取命名互斥体（已存在运行实例则提示并退出）
     │
     ├─ 检查运行时依赖
     │      └─ 缺失 → 弹窗 → 解压内嵌依赖 → UAC 提权静默安装

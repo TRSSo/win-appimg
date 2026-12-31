@@ -184,6 +184,7 @@ struct WinAppImgGui {
   external: bool,
   show_console: bool,
   no_depend: bool,
+  single_instance: bool,
 
   // 3. 镜像压缩与可写层
   compress_level: i32,
@@ -317,6 +318,7 @@ impl WinAppImgGui {
       external: false,
       show_console: false,
       no_depend: false,
+      single_instance: false,
       compress_level: DEFAULT_COMPRESS_LEVEL,
       use_mkdwarfs: false,
       mkdwarfs_available: has_mkdwarfs_in_path(),
@@ -470,6 +472,7 @@ impl WinAppImgGui {
     self.external = false;
     self.show_console = false;
     self.no_depend = false;
+    self.single_instance = false;
     self.compress_level = DEFAULT_COMPRESS_LEVEL;
     self.use_mkdwarfs = false;
     self.writable = WritableType::None;
@@ -845,6 +848,7 @@ impl WinAppImgGui {
       no_depend: self.no_depend,
       show_console: self.show_console,
       req_admin: self.req_admin,
+      single_instance: self.single_instance,
       copy_info: self.copy_info,
       copy_icon: self.copy_icon,
       set_info,
@@ -1182,6 +1186,7 @@ impl WinAppImgGui {
     self.external = lp.exe_external;
     self.show_console = show_console;
     self.no_depend = no_depend;
+    self.single_instance = lp.exe_single_instance;
     self.req_admin = req_admin;
     self.writable = lp.exe_writable;
 
@@ -1992,6 +1997,19 @@ impl WinAppImgGui {
             cx.listener(|this, _, _, cx| {
               if !this.is_building() {
                 this.no_depend = !this.no_depend;
+                cx.notify();
+              }
+            }),
+          ))
+          .child(self.render_toggle_row(
+            "tog-single-instance",
+            self.single_instance,
+            m!(OptSingleInstance),
+            m!(OptSingleInstanceDesc),
+            palette,
+            cx.listener(|this, _, _, cx| {
+              if !this.is_building() {
+                this.single_instance = !this.single_instance;
                 cx.notify();
               }
             }),
@@ -3282,8 +3300,8 @@ impl WinAppImgGui {
             .join("  ")
         };
         let flags_str = format!(
-          "external={}, console={}, started_time={}s",
-          lp.exe_external, lp.exe_console, lp.exe_started_time
+          "external={}, console={}, single_instance={}, started_time={}s",
+          lp.exe_external, lp.exe_console, lp.exe_single_instance, lp.exe_started_time
         );
 
         let mut exe_card = section_card(palette)
