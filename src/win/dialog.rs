@@ -1,7 +1,8 @@
 use std::{
-  ffi::OsStr,
-  io::Result,
-  path::Path,
+  env,
+  ffi::{OsStr, OsString},
+  io::{Error, ErrorKind, Result},
+  path::{Path, PathBuf},
   process::Command,
   ptr::{null, null_mut},
 };
@@ -17,7 +18,10 @@ use windows_sys::{
         TDCBF_CLOSE_BUTTON, TDCBF_NO_BUTTON, TDCBF_OK_BUTTON, TDCBF_RETRY_BUTTON, TDCBF_YES_BUTTON,
         TDF_ALLOW_DIALOG_CANCELLATION, TaskDialog, TaskDialogIndirect,
       },
-      WindowsAndMessaging::{IDCANCEL, IDCLOSE, IDNO, IDOK, IDRETRY, IDYES, SW_HIDE, ShowWindow},
+      Shell::ShellExecuteW,
+      WindowsAndMessaging::{
+        IDCANCEL, IDCLOSE, IDNO, IDOK, IDRETRY, IDYES, SW_HIDE, SW_SHOWNORMAL, ShowWindow,
+      },
     },
   },
   core::PCWSTR,
@@ -452,27 +456,139 @@ pub fn hide_console() {
   }
 }
 
+/// 将路径中的正斜杠统一替换为 Windows 反斜杠，避免 `explorer.exe` 将 `/` 误识别为命令行开关
+fn normalize_windows_separators(s: &OsStr) -> OsString {
+  #[cfg(windows)]
+  {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let units: Vec<u16> = s
+      .encode_wide()
+      .map(|u| {
+        if u == u16::from(b'/') {
+          u16::from(b'\\')
+        } else {
+          u
+        }
+      })
+      .collect();
+    OsString::from_wide(&units)
+  }
+  #[cfg(not(windows))]
+  {
+    OsString::from(s.to_string_lossy().replace('/', "\\"))
+  }
+}
+
+/// 解析传给 `explorer.exe` 的目标路径，将相对路径补全为基于 `cwd` 的路径
+fn resolve_explorer_target(path: &Path, cwd: Option<&Path>) -> PathBuf {
+  let raw = if path.as_os_str().is_empty() {
+    cwd
+      .filter(|d| !d.as_os_str().is_empty())
+      .map(Path::to_path_buf)
+      .unwrap_or_else(|| PathBuf::from("."))
+  } else if path.is_absolute() {
+    path.to_path_buf()
+  } else if let Some(base) = cwd.filter(|d| !d.as_os_str().is_empty()) {
+    base.join(path)
+  } else {
+    path.to_path_buf()
+  };
+  PathBuf::from(normalize_windows_separators(raw.as_os_str()))
+}
+
+/// 构造 `explorer.exe /select,<path>` 组合参数（无空格拼接）
+fn build_explorer_select_arg(path: &Path, cwd: Option<&Path>) -> OsString {
+  let target = resolve_explorer_target(path, cwd);
+  if target.file_name().is_none() {
+    return target.into_os_string();
+  }
+  let mut arg = OsString::from("/select,");
+  arg.push(target.as_os_str());
+  arg
+}
+
+/// 校验待打开的 URL 为合法的 `http://` 或 `https://` 链接
+fn validate_http_url(url: &str) -> Result<&str> {
+  let trimmed = url.trim();
+  if trimmed.is_empty() {
+    return Err(Error::new(ErrorKind::InvalidInput, "URL 不能为空"));
+  }
+  if trimmed
+    .chars()
+    .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\''))
+  {
+    return Err(Error::new(
+      ErrorKind::InvalidInput,
+      "URL 包含空白、引号或控制字符",
+    ));
+  }
+  let authority = if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("http://") {
+    &trimmed[7..]
+  } else if trimmed.len() >= 8 && trimmed[..8].eq_ignore_ascii_case("https://") {
+    &trimmed[8..]
+  } else {
+    return Err(Error::new(
+      ErrorKind::InvalidInput,
+      "仅支持 http:// 或 https:// 链接",
+    ));
+  };
+  if authority.is_empty() || authority.starts_with('/') {
+    return Err(Error::new(ErrorKind::InvalidInput, "URL 缺少主机名"));
+  }
+  Ok(trimmed)
+}
+
 /// 在 Windows 资源管理器中打开并选中指定文件
 ///
 /// 只负责启动 `explorer` 进程，不等待其结束，也不检查 `path` 是否存在；
 /// 无法启动 `explorer` 时返回错误。
 pub fn show_path(path: &Path) -> Result<()> {
-  let parent = path.parent().unwrap_or(Path::new("."));
-  let name = path.file_name().unwrap_or(OsStr::new("."));
-  Command::new("explorer")
-    .current_dir(parent)
-    .arg("/select,")
-    .arg(name)
-    .spawn()?;
+  let cwd = env::current_dir().ok();
+  let target = resolve_explorer_target(path, cwd.as_deref());
+  let arg = build_explorer_select_arg(path, cwd.as_deref());
+  let mut cmd = Command::new("explorer");
+  if let Some(parent) = target
+    .parent()
+    .filter(|p| !p.as_os_str().is_empty() && p.is_dir())
+  {
+    cmd.current_dir(parent);
+  }
+  cmd.arg(arg).spawn()?;
   Ok(())
 }
 
-/// 用系统默认浏览器打开 URL
+/// 用系统默认浏览器打开 HTTP/HTTPS URL
 ///
-/// 只负责启动 `explorer` 进程，不等待其结束；无法启动 `explorer` 时返回错误。
+/// 通过 Win32 `ShellExecuteW` 直接交由系统 URL 协议处理器打开，
+/// 避免 `explorer.exe` 将含 `=` 或 `,` 的查询参数误解析为本地文件夹参数。
 pub fn open_url(url: &str) -> Result<()> {
-  Command::new("explorer").arg(url).spawn()?;
-  Ok(())
+  let valid = validate_http_url(url)?;
+  let op = "open".to_wide();
+  let target = valid.to_wide();
+  // SAFETY: `op` 与 `target` 均为以 NUL 结尾的有效 UTF-16 缓冲区，在调用期间保持存活。
+  let res = unsafe {
+    ShellExecuteW(
+      null_mut(),
+      op.as_ptr(),
+      target.as_ptr(),
+      null(),
+      null(),
+      SW_SHOWNORMAL,
+    )
+  };
+  let code = res as isize;
+  if code > 32 {
+    Ok(())
+  } else {
+    let err = Error::last_os_error();
+    if err.raw_os_error().unwrap_or(0) != 0 {
+      Err(err)
+    } else {
+      Err(Error::other(format!(
+        "ShellExecuteW 打开链接失败 (错误码 {code})"
+      )))
+    }
+  }
 }
 
 #[cfg(test)]
@@ -528,6 +644,55 @@ mod tests {
         false
       ),
       None
+    );
+  }
+
+  #[test]
+  fn validate_http_url_accepts_query_params_and_rejects_unsafe_inputs() {
+    assert_eq!(
+      validate_http_url("  http://127.0.0.1:2530/?token=abc=1,2&x=3  ").unwrap(),
+      "http://127.0.0.1:2530/?token=abc=1,2&x=3"
+    );
+    assert_eq!(
+      validate_http_url("HTTPS://github.com/TRSSo/Philia").unwrap(),
+      "HTTPS://github.com/TRSSo/Philia"
+    );
+    for bad in [
+      "",
+      "   ",
+      r"C:\Windows\System32\calc.exe",
+      "file:///C:/Windows/win.ini",
+      "javascript:alert(1)",
+      "http://",
+      "https:///no-host",
+      "http://127.0.0.1:2530/?token=a b",
+      "http://127.0.0.1:2530/?token=\"q\"",
+      "http://127.0.0.1:2530/\r\nx",
+    ] {
+      assert!(
+        validate_http_url(bad).is_err(),
+        "非法 URL 应被拒绝: {bad:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn build_explorer_select_arg_formats_single_combined_switch() {
+    assert_eq!(
+      build_explorer_select_arg(Path::new(r"C:\Temp\depend.log"), None),
+      OsString::from(r"/select,C:\Temp\depend.log")
+    );
+    assert_eq!(
+      build_explorer_select_arg(Path::new("C:/Temp/a,b=c.log"), None),
+      OsString::from(r"/select,C:\Temp\a,b=c.log")
+    );
+    assert_eq!(
+      build_explorer_select_arg(Path::new("depend.log"), Some(Path::new(r"D:\Work"))),
+      OsString::from(r"/select,D:\Work\depend.log")
+    );
+    assert_eq!(
+      build_explorer_select_arg(Path::new(r"C:\"), None),
+      OsString::from(r"C:\")
     );
   }
 }

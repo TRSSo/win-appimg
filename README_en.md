@@ -86,6 +86,7 @@ Launch `win-appimg-gui` directly (or `cargo run --features gui --bin gui` during
 - **One-click dependency install**: on first launch it requests administrator privileges and installs everything in one go
 - **Compatibility mode**: if the runtime dependencies cannot be installed or the program cannot run, it falls back to extracting to a temporary directory and launching from there
 - **Startup repair**: when startup fails, a repair wizard offers reinstalling dependencies or switching to compatibility mode
+- **Single-instance guard**: optional `--single-instance` check that detects an already-running instance via Windows named mutexes and blocks duplicate launches
 - **Process group management**: the application and dependency processes are all placed in a Windows Job Object, so child processes are reliably reaped when the main process exits
 - **Startup success detection**: configurable "exiting within N seconds of start counts as a startup failure"
 - **Localized GUI**: TaskDialog dialogs with no console window flicker
@@ -225,6 +226,9 @@ win-appimg-cli myapp dist/MyApp --copy-info --copy-icon -- app.exe
 # Programs that need administrator privileges
 win-appimg-cli myapp dist/MyApp --req-admin -- app.exe
 
+# Prevent launching if another instance is already running
+win-appimg-cli myapp dist/MyApp --single-instance -- app.exe
+
 # Package a command-line program
 win-appimg-cli myapp dist/MyApp --show-console -- app.exe
 
@@ -297,6 +301,7 @@ Current status: Installed
 | `--no-depend` | off | Do not embed the WinFsp dependency package; prompt for download on demand at runtime |
 | `--show-console` | off | Show a console window (sets the PE subsystem to CUI) |
 | `--req-admin` | off | Replace `asInvoker` with `requireAdministrator` in the manifest |
+| `--single-instance` | off | Check if another instance is running at startup and prevent duplicate launches |
 | `--copy-info` | off | Copy the version info resource from the startup executable |
 | `--copy-icon` | off | Copy the icon resource from the startup executable |
 | `--set-info <KEY=VALUE>` | — | Set a version info field; can be passed multiple times |
@@ -386,6 +391,7 @@ Parsing rules: split on `.`, parse each segment as a `u16`, invalid segments are
 User starts MyApp.exe
     │
     ├─ Read .payload section → deserialize LauncherPayload
+    │      └─ If single_instance is enabled, acquire named mutexes (notify and exit if already running)
     │
     ├─ Check runtime dependencies
     │      └─ Missing → dialog → extract embedded deps → silent install via UAC
