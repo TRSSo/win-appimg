@@ -139,7 +139,7 @@ BtnUseDot:
   - 设为根目录 (.)
 StartedTimeLabel:
   - Startup Health Window (--started-time, seconds; 0 = disabled)
-  - 启动成功判定秒数（--started-time，0 不检查）
+  - 启动成功判定（--started-time，0 不检查）
 OptExternal:
   - Launch External Program (-e, --external)
   - 启动外部程序（-e, --external）
