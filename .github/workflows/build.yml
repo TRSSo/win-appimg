@@ -37,18 +37,7 @@ jobs:
         with:
           components: clippy, rustfmt
       - run: cargo fmt --all --check
-
-      - uses: giraffate/clippy-action@v1
-        with:
-          reporter: github-pr-review
-          filter_mode: nofilter
-          fail_on_error: true
-          clippy_flags: >-
-            -r --all-features
-            --all-targets
-            --
-            -D warnings
-
+      - run: cargo clippy -r --all-features --all-targets -- -D warnings
       - run: cargo test -r --all-features
       - run: cargo build -r --all-features --message-format=json-render-diagnostics > "$env:RUNNER_TEMP/win-appimg-cargo.jsonl"
 
@@ -119,19 +108,7 @@ jobs:
           components: clippy, rustfmt
       - run: cargo fmt --all --check
       - run: cargo check --all-targets
-
-      - uses: giraffate/clippy-action@v1
-        with:
-          reporter: github-pr-review
-          filter_mode: nofilter
-          fail_on_error: true
-          clippy_flags: >-
-            -r
-            --features gui
-            --all-targets
-            --
-            -D warnings
-
+      - run: cargo clippy -r --features gui --all-targets -- -D warnings
       - run: cargo test -r --features gui
       - run: cargo build -r --features gui
 

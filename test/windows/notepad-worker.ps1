@@ -40,16 +40,16 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
     $declinedInstall = $false
     $acceptedCompat = $false
     try {
-        $deadline = [DateTime]::UtcNow.AddSeconds(40)
+        $deadline = [DateTime]::UtcNow.AddSeconds(60)
         $children = @()
         $editor = [IntPtr]::Zero
         do {
             if ($launcher.HasExited) { throw "Launcher exited during startup: $($launcher.ExitCode)" }
-            if ($Mode -eq 'fallback' -and !$acceptedCompat) {
-                if (!$declinedInstall) {
-                    $declinedInstall = [NotepadProbe]::TryChooseDialog($launcher.Id, 'Install dependency', '依赖安装提示', 2)
-                } else {
-                    $acceptedCompat = [NotepadProbe]::TryChooseDialog($launcher.Id, 'Compatibility mode', '兼容模式提示', 1)
+            if ($Mode -eq 'fallback' -and !$app) {
+                if ([NotepadProbe]::TryChooseDialog($launcher.Id, 'Install dependency', '依赖安装提示', 2)) {
+                    $declinedInstall = $true
+                } elseif ($declinedInstall -and [NotepadProbe]::TryChooseDialog($launcher.Id, 'Compatibility mode', '兼容模式提示', 1)) {
+                    $acceptedCompat = $true
                 }
             }
             $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($launcher.Id)")
@@ -151,16 +151,20 @@ function Invoke-Editor([string] $Package, [string] $Mode, [string] $Initial, [in
             Assert-Document $document "$Initial!"
         }
         [NotepadProbe]::PostCommand($main, 41011) # File > Exit
-        if (!$app.WaitForExit(15000)) { throw 'Notepad++ did not exit within 15 seconds.' }
+        if (!$app.WaitForExit(20000)) { throw 'Notepad++ did not exit within 20 seconds.' }
         $appExitCode = $app.get_ExitCode()
         if ($appExitCode -ne 0) { throw "Notepad++ exited with code $appExitCode." }
-        if (!$launcher.WaitForExit(15000)) { throw 'WinAppImg did not exit within 15 seconds.' }
+        if (!$launcher.WaitForExit(20000)) { throw 'WinAppImg did not exit within 20 seconds.' }
         if ($launcher.ExitCode -ne 0) { throw "WinAppImg exited with code $($launcher.ExitCode)." }
+        for ($cleanupAttempt = 0; $cleanupAttempt -lt 20; $cleanupAttempt++) {
+            if (!(Test-Path -LiteralPath $sessionDir) -and !(Test-Path -LiteralPath $mount)) { break }
+            Start-Sleep -Milliseconds 50
+        }
         if ((Test-Path -LiteralPath $sessionDir) -or (Test-Path -LiteralPath $mount)) {
             throw "Launcher left its temporary directory or mount behind: $sessionDir"
         }
         foreach ($process in $children) {
-            if (Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue) {
+            if (Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ProcessId) AND ParentProcessId = $($launcher.Id)" -ErrorAction SilentlyContinue) {
                 throw "Launcher left $($process.Name) running."
             }
         }

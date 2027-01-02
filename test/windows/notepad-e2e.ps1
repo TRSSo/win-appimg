@@ -59,7 +59,7 @@ try {
     $oldArchive = Join-Path $work 'old-dwarfs.7z'
     $oldDir = Join-Path $work 'old-dwarfs'
     $oldUri = "https://github.com/mhx/dwarfs/releases/download/v$oldVersion/dwarfs-$oldVersion-Windows-AMD64.7z"
-    & curl.exe --fail --location --silent --show-error --retry 2 --retry-delay 1 --max-time 90 -o $oldArchive $oldUri
+    & curl.exe --fail --location --silent --show-error --connect-timeout 15 --retry 4 --retry-delay 2 --retry-connrefused --max-time 120 -o $oldArchive $oldUri
     if ($LASTEXITCODE -ne 0) { throw "Old DwarFS download failed: $LASTEXITCODE" }
     if ((Get-FileHash -LiteralPath $oldArchive).Hash -ne 'cc888ef55da9f8af5f4aa7c73243b23e8da8d8a1bd194dcc20f5d2aac6ae5ec1') {
         throw 'Old DwarFS fixture SHA256 mismatch.'
@@ -71,7 +71,7 @@ try {
     $fixture = Join-Path $work 'fixture'
     $zip = Join-Path $work 'notepad-plus-plus.zip'
     $uri = 'https://github.com/notepad-plus-plus/notepad-plus-plus/releases/download/v8.9.9.1/npp.8.9.9.1.portable.x64.zip'
-    & curl.exe --fail --location --silent --show-error --retry 2 --retry-delay 1 --max-time 90 -o $zip $uri
+    & curl.exe --fail --location --silent --show-error --connect-timeout 15 --retry 4 --retry-delay 2 --retry-connrefused --max-time 120 -o $zip $uri
     if ($LASTEXITCODE -ne 0) { throw "Notepad++ download failed: $LASTEXITCODE" }
     if ((Get-FileHash -LiteralPath $zip).Hash -ne 'cbcefa34677e10fe6dd19802f7d6b3b9860cd6de62afeaae7680e09c51b47779') {
         throw 'Notepad++ fixture SHA256 mismatch.'
@@ -140,8 +140,14 @@ try {
             # Use the bundle's original installation script, not a separate MSI/copy recipe.
             Push-Location -LiteralPath $install
             try {
-                & cmd.exe /d /v:on /c install.cmd
-                $installCode = $LASTEXITCODE
+                $installCode = 0
+                for ($msiTry = 1; $msiTry -le 6; $msiTry++) {
+                    & cmd.exe /d /v:on /c install.cmd
+                    $installCode = $LASTEXITCODE
+                    if ($installCode -ne 1618 -or $msiTry -eq 6) { break }
+                    Write-Host "Windows Installer busy (1618); retrying install.cmd ($msiTry/6)..."
+                    Start-Sleep -Seconds 5
+                }
                 if ($installCode -ne 0) {
                     if (Test-Path -LiteralPath 'install.log') { Get-Content -LiteralPath 'install.log' -Tail 60 }
                     throw "Packaged install.cmd failed: $installCode"

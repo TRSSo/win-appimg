@@ -48,8 +48,14 @@ public static class NotepadProbe
         if (dialog == IntPtr.Zero)
             return false;
         const uint clickButton = 0x400 + 102; // TDM_CLICK_BUTTON
-        if (!PostMessage(dialog, clickButton, new IntPtr(command), IntPtr.Zero))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not choose the test dialog button.");
+        if (SendMessageTimeout(dialog, clickButton, new IntPtr(command), IntPtr.Zero, 2, 1000, out _) == IntPtr.Zero &&
+            !PostMessage(dialog, clickButton, new IntPtr(command), IntPtr.Zero))
+        {
+            int err = Marshal.GetLastWin32Error();
+            if (err == 1400) // ERROR_INVALID_WINDOW_HANDLE (dialog closed concurrently)
+                return false;
+            throw new Win32Exception(err, "Could not choose the test dialog button.");
+        }
         return true;
     }
 
